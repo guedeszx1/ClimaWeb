@@ -13,7 +13,6 @@ export default defineConfig({
         manualChunks(id) {
           if (!id.includes('node_modules')) return
           if (id.includes('echarts')) return 'vendor-echarts'
-          if (id.includes('@kanaries/graphic-walker')) return 'vendor-graphic-walker'
           if (id.includes('recharts')) return 'vendor-recharts'
           if (id.includes('@supabase/supabase-js')) return 'vendor-supabase'
           if (id.includes('react-dom') || id.includes('react-router-dom') || id.includes('/react/')) return 'vendor-react'

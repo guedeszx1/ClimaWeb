@@ -935,6 +935,28 @@ a {
   }
 }
 
+/* ── FINOS Perspective Explorer ──────────────────────────── */
+.cw-perspective-shell {
+  width: 100%;
+  min-width: 0;
+  min-height: 70vh;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+}
+
+perspective-viewer.cw-perspective-viewer {
+  --sans--font-family: var(--font-sans);
+  --mono--font-family: var(--font-mono);
+  --active--color: var(--accent);
+  --plugin--background: var(--sheet);
+  --background-color: var(--sheet);
+  --color: var(--ink);
+  --border-color: var(--rule);
+  font-family: var(--font-sans);
+}
+
 /* ── Print Stylesheet (A4 / A3) ─────────────────────────── */
 @media print {
   @page {
