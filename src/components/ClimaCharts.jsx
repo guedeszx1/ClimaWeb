@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import Plotly from 'plotly.js-dist-min'
 import createPlotlyComponent from 'react-plotly.js/factory'
 const Plot = createPlotlyComponent.default ? createPlotlyComponent.default(Plotly) : createPlotlyComponent(Plotly)
-import { GLOSSARIO } from './BrazilMap'
+import { GLOSSARIO } from '../constants/glossario'
 import { LineChart, Leaf, Thermometer } from 'lucide-react'
 
 // Helper to convert English month names to Portuguese

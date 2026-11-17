@@ -1,79 +1,23 @@
-import { useEffect, useState, useMemo } from 'react'
-import { Cloud, Sun, Moon, User, BarChart2, Search, BookOpen, RefreshCw, Scale, FlaskConical, BarChart3, Map, Calendar, Download, FileText, Bookmark, AlertTriangle, Sparkles } from 'lucide-react'
+import { useEffect, useState, useMemo, lazy, Suspense } from 'react'
+import { Link } from 'react-router-dom'
+import { Cloud, Sun, Moon, User, BarChart2, Search, BookOpen, RefreshCw, Scale, FlaskConical, BarChart3, Map, Bookmark, AlertTriangle, Sparkles, Cpu } from 'lucide-react'
 import { supabase } from '../supabaseClient'
-import { useAuth } from '../contexts/AuthContext'
-import BrazilMap, { GLOSSARIO } from './BrazilMap'
-import ClimaCharts from './ClimaCharts'
-import Glossary from './Glossary'
-import AuditPanel from './AuditPanel'
-import DataExplorer from './DataExplorer'
+import { useAuth } from '../contexts/useAuth'
+import BrazilMap from './BrazilMap'
+import { GLOSSARIO } from '../constants/glossario'
 import Login from './Login'
 import UserProfile from './UserProfile'
 import Plotly from 'plotly.js-dist-min'
 import createPlotlyComponent from 'react-plotly.js/factory'
 const Plot = createPlotlyComponent.default ? createPlotlyComponent.default(Plotly) : createPlotlyComponent(Plotly)
-import { Treemap, Tooltip } from 'recharts'
 
-const CustomizedTreemapContent = (props) => {
-  const { x, y, width, height, index, name, depth, value, color } = props;
-
-  return (
-    <g>
-      <rect
-        x={x}
-        y={y}
-        width={width}
-        height={height}
-        style={{
-          fill: depth === 2 ? color : 'rgba(15, 23, 42, 0.4)',
-          stroke: 'var(--bg-primary)',
-          strokeWidth: depth === 1 ? 2.5 : 1,
-          strokeOpacity: 0.8,
-        }}
-      />
-      {depth === 2 && width > 45 && height > 25 ? (
-        <text
-          x={x + 6}
-          y={y + 16}
-          fill='var(--text-primary)'
-          fontSize={10}
-          fontWeight="700"
-          style={{ pointerEvents: 'none', fontFamily: 'Outfit' }}
-        >
-          {name}
-        </text>
-      ) : null}
-      {depth === 2 && width > 45 && height > 40 ? (
-        <text
-          x={x + 6}
-          y={y + 30}
-          fill="rgba(255,255,255,0.7)"
-          fontSize={9}
-          style={{ pointerEvents: 'none', fontFamily: 'Inter' }}
-        >
-          {value} {value === 1 ? 'dia' : 'dias'}
-        </text>
-      ) : null}
-      {depth === 1 && width > 80 && height > 35 ? (
-        <text
-          x={x + width / 2}
-          y={y + height - 12}
-          textAnchor="middle"
-          fill='var(--border-light)'
-          fontSize={12}
-          fontWeight="bold"
-          style={{ pointerEvents: 'none', fontFamily: 'Outfit', letterSpacing: '0.05em' }}
-        >
-          {name}
-        </text>
-      ) : null}
-    </g>
-  );
-};
-
+const ClimaCharts = lazy(() => import('./ClimaCharts'))
+const Glossary = lazy(() => import('./Glossary'))
+const AuditPanel = lazy(() => import('./AuditPanel'))
+const DataExplorer = lazy(() => import('./DataExplorer'))
 
 export default function ClimaDashboard() {
-  const { role, session, signOut } = useAuth()
+  const { role, session } = useAuth()
   const [allData, setAllData] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -114,87 +58,65 @@ export default function ClimaDashboard() {
 
   const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark')
 
-  // Real-time local browser RAM metrics (no server connection)
-  const [metricsHistory, setMetricsHistory] = useState([])
-
-  useEffect(() => {
-    const fetchRam = () => {
-      try {
-        const mem = performance.memory
-        const usedMb = mem ? parseFloat((mem.usedJSHeapSize / (1024 * 1024)).toFixed(1)) : 0
-        const totalMb = mem ? parseFloat((mem.totalJSHeapSize / (1024 * 1024)).toFixed(1)) : 0
-
-        const newPoint = {
-          timestamp: new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-          'Heap Ativo (MB)': usedMb,
-          'Heap Alocado (MB)': totalMb,
-          supported: !!mem
-        }
-
-        setMetricsHistory(prev => {
-          const updated = [...prev, newPoint]
-          if (updated.length > 15) updated.shift()
-          return updated
-        })
-      } catch (_) {
-        // performance.memory not available in this browser
-        setMetricsHistory(prev => {
-          if (prev.length > 0) return prev
-          return [{ timestamp: '--', 'Heap Ativo (MB)': 0, 'Heap Alocado (MB)': 0, supported: false }]
-        })
-      }
-    }
-
-    fetchRam()
-    const interval = setInterval(fetchRam, 1500)
-    return () => clearInterval(interval)
-  }, [])
-
   // Fetch all records from Supabase in chunks of 1000
-  const fetchData = async () => {
-    setLoading(true)
-    setError('')
-    try {
-      let dataList = []
-      let start = 0
-      const chunkSize = 1000
-      let keepFetching = true
+  useEffect(() => {
+    let cancelled = false
 
-      while (keepFetching) {
-        const { data, error } = await supabase
-          .from('clima_registros')
-          .select('*')
-          .range(start, start + chunkSize - 1)
-          .order('data_exibicao', { ascending: false })
+    const loadRecords = async () => {
+      try {
+        const dataList = []
+        let start = 0
+        const chunkSize = 1000
+        let keepFetching = true
 
-        if (error) throw error
+        while (keepFetching) {
+          const { data, error: fetchError } = await supabase
+            .from('clima_registros')
+            .select('*')
+            .range(start, start + chunkSize - 1)
+            .order('data_exibicao', { ascending: false })
+            .order('regiao', { ascending: true }) // desempate: sem ele, páginas podem repetir ou pular linhas
 
-        if (data && data.length > 0) {
-          dataList = [...dataList, ...data]
-          if (data.length < chunkSize) {
-            keepFetching = false
+          if (fetchError) throw fetchError
+
+          if (data && data.length > 0) {
+            dataList.push(...data)
+            if (data.length < chunkSize) {
+              keepFetching = false
+            } else {
+              start += chunkSize
+            }
           } else {
-            start += chunkSize
+            keepFetching = false
           }
-        } else {
-          keepFetching = false
+        }
+
+        if (!cancelled) {
+          setAllData(dataList)
+          setError('')
+        }
+      } catch (err) {
+        console.error('Erro ao buscar dados do clima:', err)
+        if (!cancelled) {
+          setError(`Erro ao carregar dados: ${err.message}`)
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false)
         }
       }
-
-      setAllData(dataList)
-    } catch (err) {
-      console.error('Erro ao buscar dados do clima:', err)
-      setError(`Erro ao carregar dados: ${err.message}`)
-    } finally {
-      setLoading(false)
     }
-  }
 
-  useEffect(() => {
-    fetchData()
+    loadRecords()
+
+    return () => {
+      cancelled = true
+    }
   }, [refreshTrigger])
 
   const handleRefresh = async () => {
+    setLoading(true)
+    setError('')
     setRefreshTrigger(prev => prev + 1)
   }
 
@@ -263,7 +185,7 @@ export default function ClimaDashboard() {
         startDate,
         endDate
       }
-      
+
       const { error } = await supabase
         .from('user_saved_analyses')
         .insert([{
@@ -274,7 +196,7 @@ export default function ClimaDashboard() {
         }])
 
       if (error) throw error
-      
+
       setShowSaveAnalysisModal(false)
       setSaveTitle('')
       setSaveDescription('')
@@ -306,9 +228,7 @@ export default function ClimaDashboard() {
       // Filter by Air Masses
       if (selectedMasses.length > 0 && !selectedMasses.includes(item.massa_de_ar_final)) return false
       // Filter by Text Search
-      if (textSearch && item.descricao) {
-        if (!item.descricao.toLowerCase().includes(textSearch.toLowerCase())) return false
-      }
+      if (textSearch && !(item.descricao || '').toLowerCase().includes(textSearch.toLowerCase())) return false
       return true
     })
   }, [allData, startDate, endDate, selectedYears, selectedRegions, selectedSeasons, selectedMasses, textSearch])
@@ -336,17 +256,13 @@ export default function ClimaDashboard() {
     }
   }, [uniqueFilteredDates])
 
-  // Set initial daily selected date when filteredData changes
-  useEffect(() => {
-    if (filteredData.length > 0) {
-      const dates = [...new Set(filteredData.map(item => item.data_exibicao))].filter(Boolean)
-      if (dates.length > 0 && !dates.includes(dailySelectedDate)) {
-        setDailySelectedDate(dates[0])
-      }
-    } else {
-      setDailySelectedDate('')
-    }
-  }, [filteredData, dailySelectedDate])
+  // Effective daily selected date derived from filteredData
+  const effectiveDailyDate = useMemo(() => {
+    if (uniqueFilteredDates.length === 0) return ''
+    return uniqueFilteredDates.includes(dailySelectedDate)
+      ? dailySelectedDate
+      : uniqueFilteredDates[0]
+  }, [uniqueFilteredDates, dailySelectedDate])
 
   // KPIs
   const kpis = useMemo(() => {
@@ -471,7 +387,7 @@ export default function ClimaDashboard() {
     Object.entries(regionMap).forEach(([region, massCounts]) => {
       const regionTotal = Object.values(massCounts).reduce((a, b) => a + b, 0)
       totalGeral += regionTotal
-      
+
       labels.push(region)
       parents.push("Brasil")
       values.push(regionTotal)
@@ -507,20 +423,20 @@ export default function ClimaDashboard() {
 
   // Daily map records for Tab 3
   const dailyMapData = useMemo(() => {
-    if (!dailySelectedDate) return {}
-    const dayRecords = filteredData.filter(item => item.data_exibicao === dailySelectedDate)
+    if (!effectiveDailyDate) return {}
+    const dayRecords = filteredData.filter(item => item.data_exibicao === effectiveDailyDate)
     const mapping = {}
     dayRecords.forEach(item => {
       mapping[item.regiao] = item.massa_de_ar_final
     })
     return mapping
-  }, [filteredData, dailySelectedDate])
+  }, [filteredData, effectiveDailyDate])
 
   // Specific selected row details for Tab 3
   const dailySelectedRowDetails = useMemo(() => {
-    if (!dailySelectedDate) return []
-    return filteredData.filter(item => item.data_exibicao === dailySelectedDate)
-  }, [filteredData, dailySelectedDate])
+    if (!effectiveDailyDate) return []
+    return filteredData.filter(item => item.data_exibicao === effectiveDailyDate)
+  }, [filteredData, effectiveDailyDate])
 
   // Helper to handle multiselect click styling
   const handleToggleFilter = (item, selectedList, setSelectedList) => {
@@ -535,20 +451,17 @@ export default function ClimaDashboard() {
   const handleExportCSV = (includeValidactions) => {
     if (filteredData.length === 0) return
 
-    let dataToExport = []
-    if (includeValidactions) {
-      dataToExport = filteredData
-    } else {
-      // Revert validations: final_mass becomes ia_mass
-      dataToExport = filteredData.map(item => ({
-        ...item,
-        massa_de_ar_final: item.massa_de_ar_ia,
-        status_informacao: '100% IA (Revertido)'
-      }))
-    }
+    // Sem validações: a massa final volta a ser a classificada pela IA
+    const dataToExport = includeValidactions
+      ? filteredData
+      : filteredData.map(item => ({
+          ...item,
+          massa_de_ar_final: item.massa_de_ar_ia,
+          status_informacao: '100% IA (Revertido)'
+        }))
 
     // Convert to CSV string
-    const headers = ['id', 'data_exibicao', 'regiao', 'massa_de_ar_ia', 'massa_de_ar_final', 'status_informacao', 'descricao', 'estacao', 'data_verificacao']
+    const headers = ['data_exibicao', 'regiao', 'massa_de_ar_ia', 'massa_de_ar_final', 'status_informacao', 'descricao', 'estacao', 'data_verificacao']
     const csvRows = []
     csvRows.push(headers.join(','))
 
@@ -570,11 +483,12 @@ export default function ClimaDashboard() {
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
+    URL.revokeObjectURL(url)
   }
 
   return (
     <div className="dashboard-grid">
-      
+
       {/* Sidebar Filter Panel */}
       <aside className="dashboard-sidebar">
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '14px', borderBottom: '1px solid var(--border)' }}>
@@ -604,9 +518,9 @@ export default function ClimaDashboard() {
               Limpar
             </button>
             {session && (
-              <button 
-                onClick={() => setShowSaveAnalysisModal(true)} 
-                className="btn-primary" 
+              <button
+                onClick={() => setShowSaveAnalysisModal(true)}
+                className="btn-primary"
                 style={{ flex: '1 1 100%', padding: '7px', fontSize: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', marginTop: '4px' }}
               >
                 <Bookmark size={14} /> Salvar Filtros
@@ -615,7 +529,7 @@ export default function ClimaDashboard() {
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-            
+
             {/* Year filter */}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
               <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Ano(s)</label>
@@ -775,7 +689,7 @@ export default function ClimaDashboard() {
 
       {/* Main Content Area */}
       <main style={{ display: 'flex', flexDirection: 'column', gap: '0', minWidth: 0, backgroundColor: 'var(--bg-primary)' }}>
-        
+
         {/* Header bar */}
         <div style={{ padding: '14px 28px', borderBottom: '1px solid var(--border)', background: 'var(--bg-card)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
@@ -798,9 +712,18 @@ export default function ClimaDashboard() {
               </button>
             ) : (
               <>
-                <button 
-                  onClick={() => setShowProfileModal(true)} 
-                  className="btn-primary" 
+                {role === 'admin' && (
+                  <Link
+                    to="/monitor"
+                    className="btn-secondary"
+                    style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px', textDecoration: 'none' }}
+                  >
+                    <Cpu size={14} /> Monitor VM
+                  </Link>
+                )}
+                <button
+                  onClick={() => setShowProfileModal(true)}
+                  className="btn-primary"
                   style={{ padding: '6px 14px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px' }}
                 >
                   <User size={14} /> Minhas Análises
@@ -842,11 +765,11 @@ export default function ClimaDashboard() {
             </div>
             <div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{ 
-                  fontSize: '0.7rem', 
-                  textTransform: 'uppercase', 
-                  letterSpacing: '0.06em', 
-                  fontWeight: 700, 
+                <span style={{
+                  fontSize: '0.7rem',
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.06em',
+                  fontWeight: 700,
                   color: '#93c5fd',
                   backgroundColor: 'rgba(59, 130, 246, 0.2)',
                   border: '1px solid rgba(59, 130, 246, 0.35)',
@@ -867,13 +790,13 @@ export default function ClimaDashboard() {
         </div>
 
         {error && (
-          <div style={{ 
-            backgroundColor: 'rgba(239, 68, 68, 0.15)', 
-            border: '1px solid rgba(239, 68, 68, 0.4)', 
-            borderRadius: '12px', 
-            padding: '16px 20px', 
-            display: 'flex', 
-            alignItems: 'center', 
+          <div style={{
+            backgroundColor: 'rgba(239, 68, 68, 0.15)',
+            border: '1px solid rgba(239, 68, 68, 0.4)',
+            borderRadius: '12px',
+            padding: '16px 20px',
+            display: 'flex',
+            alignItems: 'center',
             justifyContent: 'space-between',
             gap: '16px',
             color: '#f87171'
@@ -883,15 +806,15 @@ export default function ClimaDashboard() {
               <div>
                 <strong style={{ fontSize: '0.95rem' }}>Falha na Conexão com o Banco de Dados</strong>
                 <p style={{ fontSize: '0.82rem', margin: '4px 0 0 0', opacity: 0.9 }}>
-                  {error.includes('getaddrinfo') || error.includes('FetchError') || error.includes('Failed to fetch') 
-                    ? 'O serviço de dados está temporariamente inacessível ou em manutenção. Por favor, tente novamente em instantes.' 
+                  {error.includes('getaddrinfo') || error.includes('FetchError') || error.includes('Failed to fetch')
+                    ? 'O serviço de dados está temporariamente inacessível ou em manutenção. Por favor, tente novamente em instantes.'
                     : error}
                 </p>
               </div>
             </div>
-            <button 
-              onClick={handleRefresh} 
-              className="btn-secondary" 
+            <button
+              onClick={handleRefresh}
+              className="btn-secondary"
               style={{ padding: '8px 16px', fontSize: '0.8rem', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '6px' }}
             >
               <RefreshCw size={14} /> Tentar Novamente
@@ -901,7 +824,7 @@ export default function ClimaDashboard() {
 
         {/* KPIs row */}
         <div className="metrics-row">
-          
+
           <div className="glass-card metric-card">
             <div>
               <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Total de Registros</span>
@@ -938,43 +861,43 @@ export default function ClimaDashboard() {
 
         {/* Tab System Header */}
         <div className="tab-container">
-          <button 
-            onClick={() => setActiveTab('espacial')} 
+          <button
+            onClick={() => setActiveTab('espacial')}
             className={`tab-button ${activeTab === 'espacial' ? 'active' : ''}`}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
             <BarChart2 size={16} /> Distribuição Espacial
           </button>
-          <button 
-            onClick={() => setActiveTab('sazonalidade')} 
+          <button
+            onClick={() => setActiveTab('sazonalidade')}
             className={`tab-button ${activeTab === 'sazonalidade' ? 'active' : ''}`}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
             <BarChart3 size={16} /> Sazonalidade
           </button>
-          <button 
-            onClick={() => setActiveTab('diario')} 
+          <button
+            onClick={() => setActiveTab('diario')}
             className={`tab-button ${activeTab === 'diario' ? 'active' : ''}`}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
             <Search size={16} /> Relatório Interativo Diário
           </button>
-          <button 
-            onClick={() => setActiveTab('guia')} 
+          <button
+            onClick={() => setActiveTab('guia')}
             className={`tab-button ${activeTab === 'guia' ? 'active' : ''}`}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
             <BookOpen size={16} /> Guia de Massas de Ar
           </button>
-          <button 
-            onClick={() => setActiveTab('auditoria')} 
+          <button
+            onClick={() => setActiveTab('auditoria')}
             className={`tab-button ${activeTab === 'auditoria' ? 'active' : ''}`}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
             <Scale size={16} /> Auditoria Pública
           </button>
-          <button 
-            onClick={() => setActiveTab('explorer')} 
+          <button
+            onClick={() => setActiveTab('explorer')}
             className={`tab-button ${activeTab === 'explorer' ? 'active' : ''}`}
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
@@ -990,12 +913,7 @@ export default function ClimaDashboard() {
             <div style={{ fontSize: '0.875rem' }}>Carregando...</div>
             <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
           </div>
-        ) : error ? (
-          <div style={{ padding: '20px', color: 'var(--danger)', borderLeft: '3px solid var(--danger)', background: 'rgba(239,68,68,0.05)', borderRadius: 'var(--radius)', fontSize: '0.875rem' }}>
-            <strong>Erro ao carregar dados</strong>
-            <p style={{ marginTop: '6px', color: 'var(--text-secondary)' }}>{error}</p>
-          </div>
-        ) : filteredData.length === 0 ? (
+        ) : error ? null : filteredData.length === 0 ? (
           <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem', border: '1px dashed var(--border)', borderRadius: 'var(--radius)' }}>
             Nenhum registro encontrado para os filtros aplicados.
           </div>
@@ -1013,7 +931,7 @@ export default function ClimaDashboard() {
                         <p style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginBottom: '24px' }}>Dias totais em que a massa esteve ativa (filtros aplicados)</p>
                       </div>
                     </div>
-                    
+
                     <div style={{ width: '100%', height: '320px', marginTop: 'auto' }}>
                       <Plot
                         data={[{
@@ -1039,7 +957,7 @@ export default function ClimaDashboard() {
 
                   <BrazilMap regionMassMap={spatialRegionMap} title="Geral (Moda por Região)" />
                 </div>
-                
+
                 {/* Treemap Section */}
                 <div className="glass-card" style={{ padding: '24px' }}>
                   <div style={{ marginBottom: '16px' }}>
@@ -1065,18 +983,22 @@ export default function ClimaDashboard() {
 
             {/* TAB 2: Sazonalidade (Charts) */}
             {activeTab === 'sazonalidade' && (
-              <ClimaCharts filteredData={filteredData} />
+              <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Carregando gráficos...</div>}>
+                <ClimaCharts filteredData={filteredData} />
+              </Suspense>
             )}
 
             {/* TAB 3: Explorador de Dados (Graphic Walker) */}
             {activeTab === 'explorer' && (
-              <DataExplorer filteredData={filteredData} role={role} />
+              <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Carregando explorador de dados...</div>}>
+                <DataExplorer filteredData={filteredData} role={role} />
+              </Suspense>
             )}
 
             {/* TAB 4: Relatório Diário (Interactive Table + Map) */}
             {activeTab === 'diario' && (
               <div className="responsive-grid-two-cols-asymmetric">
-                
+
                 <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
                   <div>
                     <h4 style={{ color: 'var(--text-primary)', marginBottom: '6px' }}>📅 Laboratório Sinótico Diário</h4>
@@ -1088,14 +1010,14 @@ export default function ClimaDashboard() {
                   <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1, minWidth: '180px' }}>
                       <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Selecione a Data (Calendário):</label>
-                      <input 
+                      <input
                         type="date"
-                        value={dailySelectedDate} 
+                        value={effectiveDailyDate}
                         onChange={(e) => {
                           if (e.target.value) {
                             setDailySelectedDate(e.target.value)
                           }
-                        }} 
+                        }}
                         className="premium-input"
                         style={{ width: '100%', padding: '8px 12px' }}
                         min={dateLimitsFiltered.min}
@@ -1103,16 +1025,16 @@ export default function ClimaDashboard() {
                       />
                     </div>
                     <div style={{ display: 'flex', gap: '8px', flex: 1.2, minWidth: '220px' }}>
-                      <button 
-                        onClick={() => handleExportCSV(true)} 
-                        className="btn-primary" 
+                      <button
+                        onClick={() => handleExportCSV(true)}
+                        className="btn-primary"
                         style={{ padding: '10px 12px', fontSize: '0.8rem', flex: 1 }}
                       >
                         📥 CSV Validada
                       </button>
-                      <button 
-                        onClick={() => handleExportCSV(false)} 
-                        className="btn-secondary" 
+                      <button
+                        onClick={() => handleExportCSV(false)}
+                        className="btn-secondary"
                         style={{ padding: '10px 12px', fontSize: '0.8rem', flex: 1 }}
                       >
                         📥 CSV IA
@@ -1133,9 +1055,9 @@ export default function ClimaDashboard() {
                       </thead>
                       <tbody>
                         {filteredData.map(item => {
-                          const isSelected = item.data_exibicao === dailySelectedDate
+                          const isSelected = item.data_exibicao === effectiveDailyDate
                           return (
-                            <tr 
+                            <tr
                               key={`${item.data_exibicao}-${item.regiao}`}
                               className={isSelected ? 'selected' : ''}
                               onClick={() => setDailySelectedDate(item.data_exibicao)}
@@ -1165,19 +1087,19 @@ export default function ClimaDashboard() {
                 </div>
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                  {dailySelectedDate ? (
+                  {effectiveDailyDate ? (
                     <>
-                      <BrazilMap 
-                        regionMassMap={dailyMapData} 
-                        title={`Data: ${dailySelectedDate}`} 
+                      <BrazilMap
+                        regionMassMap={dailyMapData}
+                        title={`Data: ${effectiveDailyDate}`}
                       />
-                      
+
                       {/* Show detail cards for regions on that day */}
                       <div className="glass-card" style={{ padding: '20px' }}>
-                        <h4 style={{ color: 'var(--text-primary)', marginBottom: '12px', fontSize: '1rem' }}>📝 Boletim Sinótico - {dailySelectedDate}</h4>
+                        <h4 style={{ color: 'var(--text-primary)', marginBottom: '12px', fontSize: '1rem' }}>📝 Boletim Sinótico - {effectiveDailyDate}</h4>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                           {dailySelectedRowDetails.map(item => (
-                            <div 
+                            <div
                               key={item.regiao}
                               style={{
                                 borderLeft: `3px solid ${GLOSSARIO[item.massa_de_ar_final]?.cor || 'var(--text-muted)'}`,
@@ -1213,12 +1135,16 @@ export default function ClimaDashboard() {
 
             {/* TAB 4: Guia de Massas de Ar */}
             {activeTab === 'guia' && (
-              <Glossary />
+              <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Carregando guia...</div>}>
+                <Glossary />
+              </Suspense>
             )}
 
             {/* TAB 5: Auditoria */}
             {activeTab === 'auditoria' && (
-              <AuditPanel allData={allData} onRefreshData={handleRefresh} role={role} />
+              <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Carregando auditoria...</div>}>
+                <AuditPanel allData={allData} onRefreshData={handleRefresh} role={role} />
+              </Suspense>
             )}
 
 
@@ -1233,15 +1159,15 @@ export default function ClimaDashboard() {
       {showLoginModal && (
         <Login onClose={() => setShowLoginModal(false)} />
       )}
-      
+
       {showProfileModal && (
         <UserProfile onClose={() => setShowProfileModal(false)} onLoadAnalysis={handleLoadAnalysis} />
       )}
 
       {showSaveAnalysisModal && (
-        <div style={{ 
+        <div style={{
           position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10000,
-          display: 'flex', justifyContent: 'center', alignItems: 'center', 
+          display: 'flex', justifyContent: 'center', alignItems: 'center',
           backgroundColor: 'rgba(15, 23, 42, 0.5)', backdropFilter: 'blur(12px)', padding: '20px'
         }}>
           <div className="glass-card" style={{ padding: '30px', width: '100%', maxWidth: '400px', background: 'rgba(30, 36, 46, 0.85)' }}>
@@ -1252,10 +1178,10 @@ export default function ClimaDashboard() {
             <form onSubmit={handleSaveAnalysisSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <div>
                 <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Título da Análise</label>
-                <input 
-                  type="text" 
-                  value={saveTitle} 
-                  onChange={(e) => setSaveTitle(e.target.value)} 
+                <input
+                  type="text"
+                  value={saveTitle}
+                  onChange={(e) => setSaveTitle(e.target.value)}
                   required
                   className="premium-input"
                   placeholder="Ex: Seca no NE 2023"
@@ -1264,10 +1190,10 @@ export default function ClimaDashboard() {
               </div>
               <div>
                 <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Descrição Breve (Opcional)</label>
-                <input 
-                  type="text" 
-                  value={saveDescription} 
-                  onChange={(e) => setSaveDescription(e.target.value)} 
+                <input
+                  type="text"
+                  value={saveDescription}
+                  onChange={(e) => setSaveDescription(e.target.value)}
                   className="premium-input"
                   placeholder="Ex: Avaliação de massas secas..."
                   style={{ width: '100%', padding: '10px', marginTop: '4px' }}

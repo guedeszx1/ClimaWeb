@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { GLOSSARIO } from './BrazilMap'
+import { GLOSSARIO } from '../constants/glossario'
 import { Library, Snowflake, Flame, MapPin, Thermometer, BookOpen } from 'lucide-react'
 
 export default function Glossary() {

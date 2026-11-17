@@ -1,17 +1,17 @@
-import React, { useState, useEffect } from 'react'
-import { X, User, LogOut, Map, FileText, Calendar, Edit2, Check, Bookmark, ArrowRight, Loader } from 'lucide-react'
-import { useAuth } from '../contexts/AuthContext'
+import { useState, useEffect } from 'react'
+import { X, LogOut, Map, FileText, Calendar, Edit2, Check, Bookmark, ArrowRight, Loader } from 'lucide-react'
+import { useAuth } from '../contexts/useAuth'
 import { supabase } from '../supabaseClient'
 
 export default function UserProfile({ onClose, onLoadAnalysis }) {
   const { session, signOut } = useAuth()
-  
+
   // Edit State
   const [isEditing, setIsEditing] = useState(false)
   const [editName, setEditName] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  
+
   // Feedback State
   const [loading, setLoading] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
@@ -20,6 +20,24 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
   // Analyses State
   const [savedAnalyses, setSavedAnalyses] = useState([])
   const [loadingAnalyses, setLoadingAnalyses] = useState(true)
+
+  useEffect(() => {
+    if (session?.user?.id) {
+      const fetchAnalyses = async () => {
+        const { data, error } = await supabase
+          .from('user_saved_analyses')
+          .select('*')
+          .eq('user_id', session.user.id)
+          .order('created_at', { ascending: false })
+
+        if (!error && data) {
+          setSavedAnalyses(data)
+        }
+        setLoadingAnalyses(false)
+      }
+      fetchAnalyses()
+    }
+  }, [session])
 
   if (!session?.user) return null
 
@@ -48,24 +66,6 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
     if (onClose) onClose()
   }
 
-  useEffect(() => {
-    if (session?.user?.id) {
-      const fetchAnalyses = async () => {
-        const { data, error } = await supabase
-          .from('user_saved_analyses')
-          .select('*')
-          .eq('user_id', session.user.id)
-          .order('created_at', { ascending: false })
-        
-        if (!error && data) {
-          setSavedAnalyses(data)
-        }
-        setLoadingAnalyses(false)
-      }
-      fetchAnalyses()
-    }
-  }, [session])
-
   const toggleEditMode = () => {
     setErrorMsg('')
     setSuccessMsg('')
@@ -91,12 +91,12 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
 
     try {
       const updates = {}
-      
+
       // Update metadata (name) if changed
       if (editName.trim() !== fullName) {
         updates.data = { full_name: editName.trim() }
       }
-      
+
       // Update password if provided
       if (newPassword) {
         updates.password = newPassword
@@ -119,30 +119,30 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
   }
 
   return (
-    <div style={{ 
+    <div style={{
       position: 'fixed',
       top: 0,
       left: 0,
       right: 0,
       bottom: 0,
       zIndex: 10000,
-      display: 'flex', 
-      justifyContent: 'center', 
-      alignItems: 'center', 
+      display: 'flex',
+      justifyContent: 'center',
+      alignItems: 'center',
       backgroundColor: 'rgba(15, 23, 42, 0.5)',
       backdropFilter: 'blur(12px)',
       WebkitBackdropFilter: 'blur(12px)',
-      color: 'var(--text-primary)', 
+      color: 'var(--text-primary)',
       fontFamily: 'Helvetica Neue, Helvetica, Arial, sans-serif',
       padding: '20px'
     }}>
-      <div className="glass-card" style={{ 
+      <div className="glass-card" style={{
         position: 'relative',
-        display: 'flex', 
-        flexDirection: 'column', 
-        padding: '30px', 
+        display: 'flex',
+        flexDirection: 'column',
+        padding: '30px',
         width: '100%',
-        maxWidth: '450px', 
+        maxWidth: '450px',
         maxHeight: '90vh',
         overflowY: 'auto',
         background: 'rgba(30, 36, 46, 0.85)',
@@ -152,13 +152,13 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
       }}>
         {/* Botões do Topo (Fechar e Editar) */}
         <div style={{ display: 'flex', justifyContent: 'space-between', position: 'absolute', top: '20px', left: '20px', right: '20px', zIndex: 10 }}>
-          <button 
+          <button
             onClick={toggleEditMode}
             title={isEditing ? "Cancelar Edição" : "Editar Perfil"}
-            style={{ 
-              background: 'rgba(255, 255, 255, 0.05)', 
-              border: '1px solid rgba(255, 255, 255, 0.1)', 
-              color: isEditing ? '#f59e0b' : 'var(--text-secondary)', 
+            style={{
+              background: 'rgba(255, 255, 255, 0.05)',
+              border: '1px solid rgba(255, 255, 255, 0.1)',
+              color: isEditing ? '#f59e0b' : 'var(--text-secondary)',
               cursor: 'pointer',
               borderRadius: '8px',
               padding: '6px',
@@ -179,13 +179,13 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
             {isEditing ? <X size={18} /> : <Edit2 size={18} />}
           </button>
 
-          <button 
+          <button
             onClick={onClose}
             title="Fechar"
-            style={{ 
-              background: 'transparent', 
-              border: 'none', 
-              color: 'var(--text-secondary)', 
+            style={{
+              background: 'transparent',
+              border: 'none',
+              color: 'var(--text-secondary)',
               cursor: 'pointer',
               transition: 'color 0.2s',
               padding: '6px'
@@ -199,10 +199,10 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
 
         {/* Cabeçalho do Perfil / Edição */}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '24px', marginTop: '16px' }}>
-          <div style={{ 
-            width: '80px', 
-            height: '80px', 
-            borderRadius: '50%', 
+          <div style={{
+            width: '80px',
+            height: '80px',
+            borderRadius: '50%',
             background: 'linear-gradient(135deg, var(--primary), #8b5cf6)',
             display: 'flex',
             justifyContent: 'center',
@@ -219,63 +219,63 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
           {isEditing ? (
             <form onSubmit={handleSaveProfile} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '12px' }}>
               <h3 style={{ fontSize: '1.1rem', textAlign: 'center', marginBottom: '8px', fontWeight: '600' }}>Editar Conta</h3>
-              
+
               {errorMsg && <div style={{ color: '#ef4444', fontSize: '0.85rem', backgroundColor: 'rgba(239, 68, 68, 0.1)', padding: '10px', borderRadius: '6px', textAlign: 'center' }}>{errorMsg}</div>}
               {successMsg && <div style={{ color: '#10b981', fontSize: '0.85rem', backgroundColor: 'rgba(16, 185, 129, 0.1)', padding: '10px', borderRadius: '6px', textAlign: 'center' }}>{successMsg}</div>}
 
               <div>
                 <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: '4px' }}>Nome de Exibição</label>
-                <input 
-                  type="text" 
-                  value={editName} 
-                  onChange={(e) => setEditName(e.target.value)} 
+                <input
+                  type="text"
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
                   placeholder="Seu Nome Completo"
-                  style={{ 
-                    width: '100%', padding: '12px', borderRadius: '8px', 
-                    border: '1px solid rgba(255, 255, 255, 0.1)', 
+                  style={{
+                    width: '100%', padding: '12px', borderRadius: '8px',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
                     background: 'rgba(15, 23, 42, 0.4)', color: 'var(--text-primary)',
                     outline: 'none', fontFamily: 'inherit', marginTop: '4px'
-                  }} 
+                  }}
                 />
               </div>
 
               <div>
                 <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: '4px' }}>Nova Senha (opcional)</label>
-                <input 
-                  type="password" 
-                  value={newPassword} 
-                  onChange={(e) => setNewPassword(e.target.value)} 
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
                   placeholder="Deixe em branco para não alterar"
-                  style={{ 
-                    width: '100%', padding: '12px', borderRadius: '8px', 
-                    border: '1px solid rgba(255, 255, 255, 0.1)', 
+                  style={{
+                    width: '100%', padding: '12px', borderRadius: '8px',
+                    border: '1px solid rgba(255, 255, 255, 0.1)',
                     background: 'rgba(15, 23, 42, 0.4)', color: 'var(--text-primary)',
                     outline: 'none', fontFamily: 'inherit', marginTop: '4px'
-                  }} 
+                  }}
                 />
               </div>
 
               {newPassword && (
                 <div>
                   <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginLeft: '4px' }}>Confirmar Nova Senha</label>
-                  <input 
-                    type="password" 
-                    value={confirmPassword} 
-                    onChange={(e) => setConfirmPassword(e.target.value)} 
+                  <input
+                    type="password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
                     placeholder="Repita a nova senha"
-                    style={{ 
-                      width: '100%', padding: '12px', borderRadius: '8px', 
-                      border: '1px solid rgba(255, 255, 255, 0.1)', 
+                    style={{
+                      width: '100%', padding: '12px', borderRadius: '8px',
+                      border: '1px solid rgba(255, 255, 255, 0.1)',
                       background: 'rgba(15, 23, 42, 0.4)', color: 'var(--text-primary)',
                       outline: 'none', fontFamily: 'inherit', marginTop: '4px'
-                    }} 
+                    }}
                   />
                 </div>
               )}
 
-              <button 
+              <button
                 type="submit"
-                disabled={loading} 
+                disabled={loading}
                 className="btn-primary"
                 style={{ padding: '12px', marginTop: '8px', fontSize: '1rem', width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '8px' }}
               >
@@ -287,9 +287,9 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
               <h2 style={{ fontSize: '1.5rem', fontWeight: '700', margin: '0 0 4px 0' }}>
                 {fullName || 'Usuário'}
               </h2>
-              
+
               {/* Badge de Gamificação */}
-              <div style={{ 
+              <div style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 background: 'rgba(16, 185, 129, 0.15)',
@@ -321,12 +321,12 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
               <h3 style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.08em', marginBottom: '12px' }}>
                 Minhas Atividades
               </h3>
-              
+
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                <div style={{ 
-                  background: 'rgba(15, 23, 42, 0.4)', 
-                  border: '1px solid var(--border)', 
-                  borderRadius: '10px', 
+                <div style={{
+                  background: 'rgba(15, 23, 42, 0.4)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '10px',
                   padding: '16px',
                   display: 'flex',
                   flexDirection: 'column',
@@ -336,11 +336,11 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
                   <span style={{ fontSize: '1.2rem', fontWeight: '700' }}>0</span>
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Mapas Exportados</span>
                 </div>
-                
-                <div style={{ 
-                  background: 'rgba(15, 23, 42, 0.4)', 
-                  border: '1px solid var(--border)', 
-                  borderRadius: '10px', 
+
+                <div style={{
+                  background: 'rgba(15, 23, 42, 0.4)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '10px',
                   padding: '16px',
                   display: 'flex',
                   flexDirection: 'column',
@@ -351,12 +351,12 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
                   <span style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>Relatórios Gerados</span>
                 </div>
               </div>
-              
-              <div style={{ 
+
+              <div style={{
                 marginTop: '12px',
-                background: 'rgba(15, 23, 42, 0.4)', 
-                border: '1px solid var(--border)', 
-                borderRadius: '10px', 
+                background: 'rgba(15, 23, 42, 0.4)',
+                border: '1px solid var(--border)',
+                borderRadius: '10px',
                 padding: '12px 16px',
                 display: 'flex',
                 alignItems: 'center',
@@ -384,10 +384,10 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
                     <Loader className="animate-spin" size={24} color="var(--text-secondary)" />
                   </div>
                 ) : savedAnalyses.length === 0 ? (
-                  <div style={{ 
-                    textAlign: 'center', 
-                    padding: '20px', 
-                    background: 'rgba(255,255,255,0.02)', 
+                  <div style={{
+                    textAlign: 'center',
+                    padding: '20px',
+                    background: 'rgba(255,255,255,0.02)',
                     borderRadius: '8px',
                     border: '1px dashed rgba(255,255,255,0.1)'
                   }}>
@@ -396,7 +396,7 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
                   </div>
                 ) : (
                   savedAnalyses.map((analysis) => (
-                    <button 
+                    <button
                       key={analysis.id}
                       onClick={() => {
                         if (onLoadAnalysis) {
@@ -404,11 +404,11 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
                           if (onClose) onClose()
                         }
                       }}
-                      style={{ 
-                        display: 'flex', 
-                        alignItems: 'center', 
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
                         justifyContent: 'space-between',
-                        background: 'rgba(255, 255, 255, 0.03)', 
+                        background: 'rgba(255, 255, 255, 0.03)',
                         border: '1px solid rgba(255, 255, 255, 0.08)',
                         padding: '12px 16px',
                         borderRadius: '8px',
@@ -446,18 +446,18 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
                 )}
               </div>
             </div>
-            
+
             {/* Ações */}
-            <button 
+            <button
               onClick={handleSignOut}
               className="btn-secondary"
-              style={{ 
-                width: '100%', 
-                padding: '14px', 
-                fontSize: '1rem', 
-                display: 'flex', 
-                alignItems: 'center', 
-                justifyContent: 'center', 
+              style={{
+                width: '100%',
+                padding: '14px',
+                fontSize: '1rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
                 gap: '8px',
                 color: '#ef4444',
                 borderColor: 'rgba(239, 68, 68, 0.3)',

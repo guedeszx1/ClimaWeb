@@ -1,8 +1,11 @@
+import { lazy, Suspense } from 'react'
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom'
 import { AuthProvider } from './contexts/AuthContext'
 import ClimaDashboard from './components/ClimaDashboard'
 import Login from './components/Login'
 import ProtectedRoute from './components/ProtectedRoute'
+
+const Dashboard = lazy(() => import('./components/Dashboard'))
 
 function App() {
   return (
@@ -18,6 +21,17 @@ function App() {
                 <ClimaDashboard />
               </ProtectedRoute>
             } 
+          />
+
+          <Route
+            path="/monitor"
+            element={
+              <ProtectedRoute allowedRoles={['admin']}>
+                <Suspense fallback={<div style={{ color: 'white', padding: '2rem' }}>Carregando monitor...</div>}>
+                  <Dashboard />
+                </Suspense>
+              </ProtectedRoute>
+            }
           />
           
           <Route path="/" element={<Navigate to="/dashboard" replace />} />

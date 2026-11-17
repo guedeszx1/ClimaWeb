@@ -1,8 +1,8 @@
-import React, { useMemo } from 'react'
+import { useMemo } from 'react'
 import { GraphicWalker } from '@kanaries/graphic-walker'
 import { FlaskConical } from 'lucide-react'
 
-export default function DataExplorer({ filteredData, role }) {
+export default function DataExplorer({ filteredData }) {
   // Infer fields for Graphic Walker based on the first object keys
   const fields = useMemo(() => {
     if (!filteredData || filteredData.length === 0) return []

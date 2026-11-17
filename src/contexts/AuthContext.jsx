@@ -1,9 +1,6 @@
-import { createContext, useContext, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { supabase } from '../supabaseClient'
-
-const AuthContext = createContext({})
-
-export const useAuth = () => useContext(AuthContext)
+import { AuthContext } from './useAuth'
 
 export const AuthProvider = ({ children }) => {
   const [session, setSession] = useState(null)
@@ -23,9 +20,9 @@ export const AuthProvider = ({ children }) => {
         .select('status')
         .eq('id', userSession.user.id)
         .single()
-        
+
       if (error) {
-        // Se a tabela não tiver registro ainda (ex: acabou de criar conta antes do trigger), 
+        // Se a tabela não tiver registro ainda (ex: acabou de criar conta antes do trigger),
         // ou erro de rede, assume pendente pra não dar acesso direto.
         setRole('pendente')
       } else {
@@ -35,10 +32,10 @@ export const AuthProvider = ({ children }) => {
           setRole('pendente')
         }
       }
-    } catch (err) {
+    } catch {
       setRole('pendente')
     }
-    
+
     setLoading(false)
   }
 
@@ -47,7 +44,7 @@ export const AuthProvider = ({ children }) => {
 
     // Fallback timeout to ensure app loading never hangs indefinitely if network/Supabase is unreachable
     const timeoutTimer = setTimeout(() => {
-      if (isMounted && loading) {
+      if (isMounted) {
         console.warn('Supabase auth response timed out. Falling back to guest mode.')
         setRole('guest')
         setLoading(false)
@@ -55,11 +52,12 @@ export const AuthProvider = ({ children }) => {
     }, 3000)
 
     supabase.auth.getSession()
-      .then(({ data }) => {
+      .then(async ({ data }) => {
         if (!isMounted) return
         const currentSession = data?.session || null
         setSession(currentSession)
-        checkUserStatus(currentSession)
+        // Aguarda o perfil para que o timeout também cubra essa consulta
+        await checkUserStatus(currentSession)
       })
       .catch(err => {
         console.error('Erro ao verificar sessão no Supabase:', err)
@@ -75,7 +73,10 @@ export const AuthProvider = ({ children }) => {
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, currentSession) => {
       if (!isMounted) return
       setSession(currentSession)
-      checkUserStatus(currentSession)
+      // Consultar o Supabase dentro deste callback pode travar o cliente de autenticação
+      setTimeout(() => {
+        if (isMounted) checkUserStatus(currentSession)
+      }, 0)
     })
 
     return () => {

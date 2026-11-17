@@ -1,24 +1,23 @@
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo } from 'react'
 import { supabase } from '../supabaseClient'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LabelList } from 'recharts'
 import { downloadChartAsPng } from '../utils/exportChart'
-import { GLOSSARIO } from './BrazilMap'
+import { GLOSSARIO } from '../constants/glossario'
 import { AlertTriangle, Calendar, FileEdit, Bot, Shield, Save, Image, Download, Microscope, ScrollText, Trash2, Lock } from 'lucide-react'
+
+const IMAGE_SUFFIXES = ['0000_+0', '0000_+6', '0000_+12', '0000_+9', '1200_+0']
 
 export default function AuditPanel({ allData = [], onRefreshData, role }) {
   const [selectedDate, setSelectedDate] = useState('')
   const [selectedRegion, setSelectedRegion] = useState('')
-  const [iaCorrect, setIaCorrect] = useState('Sim')
-  const [trueMass, setTrueMass] = useState('mEc')
+  const [auditOverride, setAuditOverride] = useState({ key: '', iaCorrect: 'Sim', trueMass: 'mEc' })
   const [isSaving, setIsSaving] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [successMsg, setSuccessMsg] = useState('')
 
   // Image Viewer state
   const [activeImageTab, setActiveImageTab] = useState('official') // 'official' or 'gabarito'
-  const [imageSrc, setImageSrc] = useState('')
-  const [fallbackAttempt, setFallbackAttempt] = useState(0)
-  const [imageError, setImageError] = useState(false)
+  const [imageAttempt, setImageAttempt] = useState({ date: '', step: 0, error: false })
   const [fullscreenImage, setFullscreenImage] = useState(null)
 
   // 1. Get list of unique dates for the dropdown
@@ -27,89 +26,58 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
     return dates.sort((a, b) => b.localeCompare(a)) // Descending
   }, [allData])
 
-  // Set initial selected date
-  useEffect(() => {
-    if (uniqueDates.length && !selectedDate) {
-      setSelectedDate(uniqueDates[0])
-    }
-  }, [uniqueDates, selectedDate])
+  const effectiveDate = selectedDate || uniqueDates[0] || ''
 
   // Get regions for the selected date
   const regionsForDate = useMemo(() => {
-    if (!selectedDate) return []
+    if (!effectiveDate) return []
     const regions = allData
-      .filter(item => item.data_exibicao === selectedDate)
+      .filter(item => item.data_exibicao === effectiveDate)
       .map(item => item.regiao)
       .filter(Boolean)
     return [...new Set(regions)].sort()
-  }, [allData, selectedDate])
+  }, [allData, effectiveDate])
 
-  // Set initial selected region when date changes
-  useEffect(() => {
-    if (regionsForDate.length) {
-      setSelectedRegion(regionsForDate[0])
-    } else {
-      setSelectedRegion('')
-    }
-  }, [regionsForDate])
+  // Mantém a região já escolhida (ex.: clique na lista de auditorias incompletas)
+  const effectiveRegion = regionsForDate.includes(selectedRegion)
+    ? selectedRegion
+    : (regionsForDate[0] ?? '')
 
   // Current record details
   const currentRecord = useMemo(() => {
-    if (!selectedDate || !selectedRegion) return null
-    return allData.find(item => item.data_exibicao === selectedDate && item.regiao === selectedRegion) || null
-  }, [allData, selectedDate, selectedRegion])
+    if (!effectiveDate || !effectiveRegion) return null
+    return allData.find(item => item.data_exibicao === effectiveDate && item.regiao === effectiveRegion) || null
+  }, [allData, effectiveDate, effectiveRegion])
 
-  // Initialize form fields when current record changes
-  useEffect(() => {
-    if (currentRecord) {
-      const isCorrect = currentRecord.massa_de_ar_ia === currentRecord.massa_de_ar_final ? 'Sim' : 'Não'
-      setIaCorrect(isCorrect)
-      setTrueMass(currentRecord.massa_de_ar_final || 'mEc')
-    }
-  }, [currentRecord])
+  const currentRecordKey = `${effectiveDate}::${effectiveRegion}`
+  const defaultIaCorrect = currentRecord
+    ? (currentRecord.massa_de_ar_ia === currentRecord.massa_de_ar_final ? 'Sim' : 'Não')
+    : 'Sim'
+  const defaultTrueMass = currentRecord?.massa_de_ar_final || 'mEc'
+  const iaCorrect = auditOverride.key === currentRecordKey ? auditOverride.iaCorrect : defaultIaCorrect
+  const trueMass = auditOverride.key === currentRecordKey ? auditOverride.trueMass : defaultTrueMass
 
   // Image Source Resolution and Fallback Chain
-  useEffect(() => {
-    if (selectedDate) {
-      const parts = selectedDate.split('-')
-      if (parts.length === 3) {
-        const [year, month, day] = parts
-        const cleanDate = `${year}${month}${day}`
-        setImageSrc(`/cartas_sinoticas/${year}/web_AS_analise_${cleanDate}0000_+0.png`)
-        setFallbackAttempt(0)
-        setImageError(false)
-      }
-    } else {
-      setImageSrc('')
-      setImageError(false)
-    }
-  }, [selectedDate])
+  const activeAttempt = imageAttempt.date === effectiveDate
+    ? imageAttempt
+    : { date: effectiveDate, step: 0, error: false }
+  const imageError = activeAttempt.error
+  const imageSrc = useMemo(() => {
+    if (!effectiveDate) return ''
+    const parts = effectiveDate.split('-')
+    if (parts.length !== 3) return ''
+    const [year, month, day] = parts
+    const suffix = IMAGE_SUFFIXES[activeAttempt.step] || IMAGE_SUFFIXES[0]
+    return `/cartas_sinoticas/${year}/web_AS_analise_${year}${month}${day}${suffix}.png`
+  }, [effectiveDate, activeAttempt.step])
 
   const handleImageError = () => {
-    if (!selectedDate) return
-    const parts = selectedDate.split('-')
-    const [year, month, day] = parts
-    const cleanDate = `${year}${month}${day}`
-
-    // Attempt fallbacks based on different common suffixes
-    if (fallbackAttempt === 0) {
-      // Try +6
-      setFallbackAttempt(1)
-      setImageSrc(`/cartas_sinoticas/${year}/web_AS_analise_${cleanDate}0000_+6.png`)
-    } else if (fallbackAttempt === 1) {
-      // Try +12
-      setFallbackAttempt(2)
-      setImageSrc(`/cartas_sinoticas/${year}/web_AS_analise_${cleanDate}0000_+12.png`)
-    } else if (fallbackAttempt === 2) {
-      // Try +9
-      setFallbackAttempt(3)
-      setImageSrc(`/cartas_sinoticas/${year}/web_AS_analise_${cleanDate}0000_+9.png`)
-    } else if (fallbackAttempt === 3) {
-      // Try 1200_+0
-      setFallbackAttempt(4)
-      setImageSrc(`/cartas_sinoticas/${year}/web_AS_analise_${cleanDate}1200_+0.png`)
+    if (!effectiveDate) return
+    const nextStep = activeAttempt.step + 1
+    if (nextStep < IMAGE_SUFFIXES.length) {
+      setImageAttempt({ date: effectiveDate, step: nextStep, error: false })
     } else {
-      setImageError(true)
+      setImageAttempt({ date: effectiveDate, step: activeAttempt.step, error: true })
     }
   }
 
@@ -166,7 +134,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
       const actual = item.massa_de_ar_final || 'Não Informada'
       const predicted = item.massa_de_ar_ia || 'Não Informada'
       const isCorrect = actual === predicted
-      
+
       if (isCorrect) correctCount++
 
       if (confusionMatrix[actual] && confusionMatrix[actual][predicted] !== undefined) {
@@ -205,7 +173,8 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
 
   // Save audit
   const handleSaveAudit = async () => {
-    if (!selectedDate || !selectedRegion) return
+    if (role !== 'admin') return
+    if (!effectiveDate || !effectiveRegion) return
     setIsSaving(true)
     setErrorMsg('')
     setSuccessMsg('')
@@ -215,7 +184,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
     const now = new Date().toISOString().replace('T', ' ').substring(0, 19)
 
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('clima_registros')
         .update({
           massa_de_ar_final: finalMass,
@@ -223,14 +192,16 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
           data_verificacao: now
         })
         .match({
-          data_exibicao: selectedDate,
-          regiao: selectedRegion
+          data_exibicao: effectiveDate,
+          regiao: effectiveRegion
         })
+        .select('regiao')
 
       if (error) throw error
+      if (!data?.length) throw new Error('nenhum registro foi atualizado. Verifique sua permissão.')
 
       setSuccessMsg('Validação salva com sucesso!')
-      
+
       if (onRefreshData) {
         await onRefreshData()
       }
@@ -244,8 +215,11 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
 
   // Reset a specific audit record back to 100% IA
   const handleResetRecord = async (date, region, iaMass) => {
+    if (role === 'guest') return
+    if (!window.confirm(`Desfazer a validação humana de ${region} em ${date}?`)) return
+
     try {
-      const { error } = await supabase
+      const { data, error } = await supabase
         .from('clima_registros')
         .update({
           massa_de_ar_final: iaMass,
@@ -256,8 +230,10 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
           data_exibicao: date,
           regiao: region
         })
+        .select('regiao')
 
       if (error) throw error
+      if (!data?.length) throw new Error('nenhum registro foi atualizado. Verifique sua permissão.')
 
       if (onRefreshData) {
         await onRefreshData()
@@ -270,7 +246,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '30px' }}>
-      
+
       {/* Todo list of incomplete audits */}
       {incompleteAudits.length > 0 && (
         <div className="glass-card" style={{ padding: '20px', borderLeft: '4px solid var(--warning)' }}>
@@ -282,17 +258,17 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
             {incompleteAudits.slice(0, 10).map(g => (
-              <div 
-                key={g.date} 
+              <div
+                key={g.date}
                 onClick={() => {
                   setSelectedDate(g.date)
                   if (g.missing.length) setSelectedRegion(g.missing[0])
                 }}
-                style={{ 
-                  background: 'rgba(245, 158, 11, 0.1)', 
-                  border: '1px solid rgba(245, 158, 11, 0.2)', 
-                  padding: '8px 12px', 
-                  borderRadius: '8px', 
+                style={{
+                  background: 'rgba(245, 158, 11, 0.1)',
+                  border: '1px solid rgba(245, 158, 11, 0.2)',
+                  padding: '8px 12px',
+                  borderRadius: '8px',
                   cursor: 'pointer',
                   fontSize: '0.8rem',
                   transition: 'var(--transition-smooth)'
@@ -311,21 +287,21 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
 
       {/* Row 2: Validation Form (Left) & Image Viewer (Right) */}
       <div className="responsive-grid-form-viewer">
-        
+
         {/* Validation Form */}
         <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column' }}>
           <h4 style={{ color: 'var(--text-primary)', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '6px' }}>
             <FileEdit size={20} /> Formulário de Validação Humana
           </h4>
-          
+
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', flexGrow: 1 }}>
-            
+
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Selecione a data da Carta (Calendário):</label>
-              <input 
+              <input
                 type="date"
-                value={selectedDate} 
-                onChange={(e) => setSelectedDate(e.target.value)} 
+                value={effectiveDate}
+                onChange={(e) => setSelectedDate(e.target.value)}
                 className="premium-input"
                 min={uniqueDates.length > 0 ? uniqueDates[uniqueDates.length - 1] : undefined}
                 max={uniqueDates.length > 0 ? uniqueDates[0] : undefined}
@@ -334,9 +310,9 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
               <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Selecione a Região a Avaliar:</label>
-              <select 
-                value={selectedRegion} 
-                onChange={(e) => setSelectedRegion(e.target.value)} 
+              <select
+                value={effectiveRegion}
+                onChange={(e) => setSelectedRegion(e.target.value)}
                 className="premium-select"
                 disabled={!regionsForDate.length}
               >
@@ -356,7 +332,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
                 </div>
                 <div style={{ marginBottom: '12px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <Shield size={16} color="var(--text-muted)" /> <span style={{ color: 'var(--text-muted)' }}>Status Atual: </span>
-                  <span style={{ color: currentRecord.status_informacao.includes('100% IA') ? '#f59e0b' : '#10b981', fontWeight: '500' }}>
+                  <span style={{ color: (currentRecord.status_informacao || '').includes('100% IA') ? '#f59e0b' : '#10b981', fontWeight: '500' }}>
                     {currentRecord.status_informacao}
                   </span>
                 </div>
@@ -370,22 +346,22 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
               <span style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>A classificação da IA está correta?</span>
               <div style={{ display: 'flex', gap: '16px' }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                  <input 
-                    type="radio" 
-                    name="iaCorrect" 
-                    value="Sim" 
-                    checked={iaCorrect === 'Sim'} 
-                    onChange={() => setIaCorrect('Sim')} 
+                  <input
+                    type="radio"
+                    name="iaCorrect"
+                    value="Sim"
+                    checked={iaCorrect === 'Sim'}
+                    onChange={() => setAuditOverride({ key: currentRecordKey, iaCorrect: 'Sim', trueMass })}
                   />
                   <span>Sim, validar acerto</span>
                 </label>
                 <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer' }}>
-                  <input 
-                    type="radio" 
-                    name="iaCorrect" 
-                    value="Não" 
-                    checked={iaCorrect === 'Não'} 
-                    onChange={() => setIaCorrect('Não')} 
+                  <input
+                    type="radio"
+                    name="iaCorrect"
+                    value="Não"
+                    checked={iaCorrect === 'Não'}
+                    onChange={() => setAuditOverride({ key: currentRecordKey, iaCorrect: 'Não', trueMass })}
                   />
                   <span>Não, corrigir classificação</span>
                 </label>
@@ -395,9 +371,9 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
             {iaCorrect === 'Não' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
                 <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Verdadeira Massa de Ar atuante:</label>
-                <select 
-                  value={trueMass} 
-                  onChange={(e) => setTrueMass(e.target.value)} 
+                <select
+                  value={trueMass}
+                  onChange={(e) => setAuditOverride({ key: currentRecordKey, iaCorrect, trueMass: e.target.value })}
                   className="premium-select"
                 >
                   {Object.keys(GLOSSARIO).map(m => (
@@ -410,9 +386,9 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
             {errorMsg && <div style={{ color: 'var(--danger)', fontSize: '0.85rem', marginTop: 'auto' }}>{errorMsg}</div>}
             {successMsg && <div style={{ color: 'var(--success)', fontSize: '0.85rem', marginTop: 'auto' }}>{successMsg}</div>}
 
-            <button 
-              onClick={handleSaveAudit} 
-              className="btn-primary" 
+            <button
+              onClick={handleSaveAudit}
+              className="btn-primary"
               style={{ width: '100%', padding: '14px', marginTop: 'auto', opacity: role === 'guest' ? 0.5 : 1, cursor: role === 'guest' ? 'not-allowed' : 'pointer' }}
               disabled={isSaving || !currentRecord || role === 'guest'}
               title={role === 'guest' ? "Visitantes não podem editar registros" : ""}
@@ -432,11 +408,11 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
               <Image size={20} /> Visualizador de Imagens de Análise
             </h4>
             <div style={{ display: 'flex', gap: '6px', background: 'var(--border)', padding: '2px', borderRadius: '6px' }}>
-              <button 
-                onClick={() => setActiveImageTab('official')} 
-                style={{ 
-                  padding: '6px 12px', 
-                  fontSize: '0.75rem', 
+              <button
+                onClick={() => setActiveImageTab('official')}
+                style={{
+                  padding: '6px 12px',
+                  fontSize: '0.75rem',
                   borderRadius: '4px',
                   border: 'none',
                   cursor: 'pointer',
@@ -448,11 +424,11 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
               >
                 Carta Oficial
               </button>
-              <button 
-                onClick={() => setActiveImageTab('gabarito')} 
-                style={{ 
-                  padding: '6px 12px', 
-                  fontSize: '0.75rem', 
+              <button
+                onClick={() => setActiveImageTab('gabarito')}
+                style={{
+                  padding: '6px 12px',
+                  fontSize: '0.75rem',
                   borderRadius: '4px',
                   border: 'none',
                   cursor: 'pointer',
@@ -469,31 +445,31 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
 
           <div style={{ flexGrow: 1, display: 'flex', justifyContent: 'center', alignItems: 'center', background: 'rgba(0,0,0,0.2)', borderRadius: '12px', padding: '10px', minHeight: '380px', overflow: 'hidden', border: '1px solid var(--border-subtle)' }}>
             {activeImageTab === 'official' ? (
-              selectedDate ? (
+              effectiveDate ? (
                 imageError ? (
                   <div style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '20px' }}>
                     <AlertTriangle size={48} style={{ marginBottom: '10px' }} />
                     <strong style={{ color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>Imagem Não Encontrada</strong>
-                    <span style={{ fontSize: '0.8rem' }}>Não foi possível carregar a carta do dia <strong>{selectedDate}</strong>.<br />Certifique-se de que os arquivos do ano estão na pasta local e linkados no diretório public.</span>
+                    <span style={{ fontSize: '0.8rem' }}>Não foi possível carregar a carta do dia <strong>{effectiveDate}</strong>.<br />Certifique-se de que os arquivos do ano estão na pasta local e linkados no diretório public.</span>
                   </div>
                 ) : (
-                  <img 
-                    src={imageSrc || undefined} 
-                    alt={`Carta Sinótica INMET - ${selectedDate}`} 
+                  <img
+                    src={imageSrc || undefined}
+                    alt={`Carta Sinótica INMET - ${effectiveDate}`}
                     onError={handleImageError}
                     onClick={() => imageSrc && setFullscreenImage(imageSrc)}
-                    style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'contain', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', cursor: 'pointer' }} 
+                    style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'contain', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', cursor: 'pointer' }}
                   />
                 )
               ) : (
                 <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Selecione uma data para carregar a Carta Sinótica correspondente.</div>
               )
             ) : (
-              <img 
-                src="/resultado_debug_inmet.jpg?v=2" 
+              <img
+                src="/resultado_debug_inmet.jpg?v=2"
                 alt="Gabarito de Detecção da IA"
                 onClick={() => setFullscreenImage("/resultado_debug_inmet.jpg?v=2")}
-                style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'contain', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', cursor: 'pointer' }} 
+                style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'contain', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', cursor: 'pointer' }}
                 onError={(e) => {
                   e.target.style.display = 'none';
                   alert('Não foi possível carregar o arquivo resultado_debug_inmet.jpg no diretório public.');
@@ -506,7 +482,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
       </div>
 
       {fullscreenImage && (
-        <div 
+        <div
           onClick={() => setFullscreenImage(null)}
           style={{
             position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
@@ -514,10 +490,10 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
             display: 'flex', justifyContent: 'center', alignItems: 'center', cursor: 'zoom-out'
           }}
         >
-          <img 
-            src={fullscreenImage} 
-            style={{ maxWidth: '95%', maxHeight: '95%', objectFit: 'contain', borderRadius: '8px', boxShadow: '0 10px 25px rgba(0,0,0,0.8)' }} 
-            alt="Carta Sinótica Expandida" 
+          <img
+            src={fullscreenImage}
+            style={{ maxWidth: '95%', maxHeight: '95%', objectFit: 'contain', borderRadius: '8px', boxShadow: '0 10px 25px rgba(0,0,0,0.8)' }}
+            alt="Carta Sinótica Expandida"
           />
           <div style={{ position: 'absolute', top: '20px', right: '30px', color: '#fff', fontSize: '2rem', fontWeight: 'bold' }}>&times;</div>
         </div>
@@ -525,7 +501,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
 
       {/* Row 3: Statistics (Left) & Audit History (Right) */}
       <div className="responsive-grid-two-cols">
-        
+
         {/* Statistical Overview (Scientific Publication Standards) */}
         <div className="glass-card" style={{ padding: '24px' }}>
           <h4 style={{ color: 'var(--text-primary)', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -537,7 +513,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-              
+
               {/* KPIs */}
               <div className="responsive-grid-three-kpis">
                 <div style={{ background: 'var(--bg-card-alt)', padding: '14px', borderRadius: '8px', textAlign: 'center' }}>
@@ -579,7 +555,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
                               cellBg = isDiagonal ? `rgba(16, 185, 129, ${opacity})` : `rgba(244, 63, 94, ${opacity})`
                             }
                             return (
-                              <td 
+                              <td
                                 key={predicted}
                                 style={{
                                   padding: '8px',
@@ -612,19 +588,19 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={statistics.regionAcc} margin={{ top: 15, right: 5, left: -25, bottom: 20 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke='var(--border)' />
-                    <XAxis 
-                      dataKey="name" 
-                      stroke='var(--text-secondary)' 
-                      fontSize={11} 
+                    <XAxis
+                      dataKey="name"
+                      stroke='var(--text-secondary)'
+                      fontSize={11}
                       label={{ value: 'Regiões', position: 'insideBottom', offset: -10, fill: 'var(--text-muted)', fontSize: 11 }}
                     />
-                    <YAxis 
-                      stroke='var(--text-secondary)' 
-                      fontSize={11} 
-                      domain={[0, 100]} 
+                    <YAxis
+                      stroke='var(--text-secondary)'
+                      fontSize={11}
+                      domain={[0, 100]}
                       label={{ value: 'Acurácia (%)', angle: -90, position: 'insideLeft', offset: 10, fill: 'var(--text-muted)', fontSize: 11 }}
                     />
-                    <Tooltip 
+                    <Tooltip
                       contentStyle={{ backgroundColor: 'var(--bg-card)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: 'var(--text-primary)' }}
                     />
                     <Bar isAnimationActive={false} dataKey="Acurácia" fill="rgba(99, 102, 241, 0.85)" radius={[4, 4, 0, 0]} maxBarSize={45}>
@@ -670,7 +646,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
                         <td style={{ color: GLOSSARIO[row.massa_de_ar_ia]?.cor }}>{row.massa_de_ar_ia}</td>
                         <td style={{ color: GLOSSARIO[row.massa_de_ar_final]?.cor, fontWeight: 'bold' }}>{row.massa_de_ar_final}</td>
                         <td>
-                          <span 
+                          <span
                             style={{
                               padding: '2px 8px',
                               borderRadius: '4px',
@@ -684,13 +660,16 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
                           </span>
                         </td>
                         <td>
-                          <button 
+                          <button
                             onClick={() => handleResetRecord(row.data_exibicao, row.regiao, row.massa_de_ar_ia)}
+                            disabled={role === 'guest'}
+                            title={role === 'guest' ? 'Visitantes não podem editar registros' : ''}
                             style={{
                               background: 'transparent',
                               border: 'none',
                               color: 'var(--danger)',
-                              cursor: 'pointer',
+                              cursor: role === 'guest' ? 'not-allowed' : 'pointer',
+                              opacity: role === 'guest' ? 0.5 : 1,
                               fontSize: '0.8rem',
                               fontWeight: '600',
                               padding: '4px 8px',

@@ -1,16 +1,22 @@
 import { useEffect, useState } from 'react'
 import { io } from 'socket.io-client'
 import { supabase } from '../supabaseClient'
+import { useAuth } from '../contexts/useAuth'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
 import { Cpu, Zap, Brain } from 'lucide-react'
 
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000'
+
 export default function Dashboard() {
+  const { session } = useAuth()
   const [data, setData] = useState([])
   const [connected, setConnected] = useState(false)
 
   useEffect(() => {
-    // Conecta no backend Python (Porta 5000)
-    const socket = io('http://localhost:5000')
+    const token = session?.access_token
+    const socket = io(BACKEND_URL, {
+      auth: { token }
+    })
 
     socket.on('connect', () => setConnected(true))
     socket.on('disconnect', () => setConnected(false))
@@ -26,7 +32,7 @@ export default function Dashboard() {
     })
 
     return () => socket.disconnect()
-  }, [])
+  }, [session?.access_token])
 
   const handleLogout = async () => {
     await supabase.auth.signOut()
