@@ -30,6 +30,60 @@ export default function AboutSection({ theme = 'light' }) {
             Próximas atualizações: ampliação contínua das séries históricas e novas validações regionais em preparação.
           </p>
         </div>
+
+        <div className="cw-rule-top" style={{ marginTop: '18px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <h3 style={{ fontSize: '1rem', color: 'var(--ink)' }}>Contato e autoria</h3>
+          <p style={{ fontSize: '0.875rem', color: 'var(--ink)' }}>
+            <strong>Desenvolvedor:</strong> Rafael Guedes · Vínculo: LCGEA, Universidade de Brasília (UnB) ·{' '}
+            ORCID{' '}
+            <a
+              href="https://orcid.org/0009-0000-8681-7131"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent)' }}
+            >
+              0009-0000-8681-7131
+            </a>
+            {' · '}
+            <a
+              href="https://buscatextual.cnpq.br/buscatextual/visualizacv.do?metodo=apresentar&id=K1576781Y6"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--accent)' }}
+            >
+              Currículo Lattes
+            </a>
+            {' · '}
+            <a
+              href="https://github.com/guedeszx1"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--accent)' }}
+            >
+              GitHub
+            </a>
+          </p>
+          <p style={{ fontSize: '0.875rem', color: 'var(--ink)' }}>
+            <strong>Orientador:</strong> Prof. Rafael Rodrigues da Franca · Departamento de Geografia (GEA), Universidade de Brasília ·{' '}
+            <a
+              href="http://lattes.cnpq.br/2530058025139960"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--accent)' }}
+            >
+              Currículo Lattes
+            </a>
+            {' · '}
+            <a
+              href="https://sigaa.unb.br/sigaa/public/docente/portal.jsf?siape=1762987"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'var(--accent)' }}
+            >
+              Perfil no SIGAA
+            </a>
+          </p>
+        </div>
       </section>
 
       <FigureFrame

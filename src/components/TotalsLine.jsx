@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { fmtInt, fmtPct } from '../utils/format'
 
 export default function TotalsLine({
@@ -37,7 +38,11 @@ export default function TotalsLine({
         <span className="cw-stat-label">Auditados</span>
         <span className="cw-stat-val">{fmtInt(auditedCount)}</span>
         <span className="cw-stat-sub">
-          {total > 0 ? `${fmtPct((auditedCount / total) * 100, 1)} do recorte` : '—'}
+          {total > 0 ? (
+            <Link to="/legal/transparencia-ia" style={{ color: 'var(--ink-muted)', textDecoration: 'underline', textUnderlineOffset: '2px' }}>
+              Classificação por IA, auditada em {fmtPct((auditedCount / total) * 100, 1)}
+            </Link>
+          ) : '—'}
         </span>
       </div>
       <div className="cw-stat-cell">

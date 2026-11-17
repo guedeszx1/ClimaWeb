@@ -16,6 +16,7 @@ import Logo from './brand/Logo'
 import SaveAnalysisModal from './SaveAnalysisModal'
 import Login from './Login'
 import UserProfile from './UserProfile'
+import LegalFooter from './LegalFooter'
 
 const SpatialPanel = lazy(() => import('./SpatialPanel'))
 const MassasClimaSection = lazy(() => import('./MassasClimaSection'))
@@ -358,6 +359,8 @@ export default function ClimaDashboard() {
       periodEnd,
       periodLabel,
       n: filteredData.length,
+      auditedCount: kpis.auditedCount,
+      auditedPct: filteredData.length > 0 ? (kpis.auditedCount / filteredData.length) * 100 : null,
       filtersSummary: formatActiveFiltersSummary({
         selectedYears,
         selectedRegions,
@@ -375,6 +378,7 @@ export default function ClimaDashboard() {
     periodStart,
     periodEnd,
     filteredData.length,
+    kpis.auditedCount,
     selectedYears,
     selectedRegions,
     selectedSeasons,
@@ -719,6 +723,7 @@ export default function ClimaDashboard() {
           onSubmit={handleSaveAnalysisSubmit}
         />
       )}
+      <LegalFooter />
     </div>
   )
 }

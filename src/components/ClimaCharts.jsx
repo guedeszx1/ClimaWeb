@@ -5,6 +5,7 @@ import FigureFrame from './FigureFrame'
 import { GLOSSARIO, normalizeMass } from '../constants/glossario'
 import { getMassHex, getPlotTheme } from '../constants/themeTokens'
 import { fmtInt, fmtNum, fmtPct } from '../utils/format'
+import { escapeHtml } from '../utils/escapeHtml'
 
 const MONTH_NAMES_PT = [
   'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -76,8 +77,8 @@ export default function ClimaCharts({ filteredData = [], theme = 'light' }) {
           if (!params?.length) return ''
           const idx = params[0].dataIndex
           const row = areaChartData[idx]
-          const lines = params.map((p) => `${p.marker} ${p.seriesName}: <strong>${fmtPct(Number(p.value), 1)}</strong>`)
-          return `<div><strong>${row.name}</strong> (n=${fmtInt(row.total)})<br/>${lines.join('<br/>')}</div>`
+          const lines = params.map((p) => `${p.marker} ${escapeHtml(p.seriesName)}: <strong>${fmtPct(Number(p.value), 1)}</strong>`)
+          return `<div><strong>${escapeHtml(row.name)}</strong> (n=${fmtInt(row.total)})<br/>${lines.join('<br/>')}</div>`
         }
       },
       legend: {

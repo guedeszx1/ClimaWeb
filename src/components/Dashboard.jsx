@@ -4,6 +4,7 @@ import { supabase } from '../supabaseClient'
 import { useAuth } from '../contexts/useAuth'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
 import { Cpu, Zap, Brain } from 'lucide-react'
+import LegalFooter from './LegalFooter'
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || (import.meta.env.PROD ? '' : 'http://localhost:5000')
 
@@ -102,6 +103,9 @@ export default function Dashboard() {
             <Line type="monotone" name="RAM (%)" dataKey="ram_percent" stroke="var(--success)" strokeWidth={2.5} isAnimationActive={false} dot={false} />
           </LineChart>
         </ResponsiveContainer>
+      </div>
+      <div style={{ marginTop: '24px' }}>
+        <LegalFooter />
       </div>
     </div>
   )

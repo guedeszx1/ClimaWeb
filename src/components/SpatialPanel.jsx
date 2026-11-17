@@ -8,6 +8,7 @@ import { GLOSSARIO, normalizeMass } from '../constants/glossario'
 import { getMassHex, getPlotTheme } from '../constants/themeTokens'
 import { fetchInmetRegiaoDiario } from '../services/inmetService'
 import { fmtInt, fmtNum, fmtPct } from '../utils/format'
+import { escapeHtml } from '../utils/escapeHtml'
 
 const meanValid = (arr) => {
   const valid = arr.filter((v) => typeof v === 'number' && !Number.isNaN(v))
@@ -192,7 +193,7 @@ export default function SpatialPanel({ filteredData = [], theme = 'light' }) {
         const p = params?.[0]
         if (!p) return ''
         const row = barChartSpatialData[p.dataIndex]
-        return `${row.name}: <strong>${fmtInt(row.Dias)}</strong> registros região-dia (${fmtPct(row.pct, 1)})`
+        return `${escapeHtml(row.name)}: <strong>${fmtInt(row.Dias)}</strong> registros região-dia (${fmtPct(row.pct, 1)})`
       }
     },
     grid: { left: 10, right: 112, top: 8, bottom: 36, containLabel: true },

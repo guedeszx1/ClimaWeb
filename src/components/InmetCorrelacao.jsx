@@ -11,6 +11,7 @@ import { getMassHex, getPlotTheme } from '../constants/themeTokens'
 import { fetchInmetRegiaoDiario, resetInmetCache } from '../services/inmetService'
 import { medianAndIqr, quantile } from '../utils/stats'
 import { fmtInt, fmtNum, fmtPct } from '../utils/format'
+import { escapeHtml } from '../utils/escapeHtml'
 
 const CARDINAL_16 = [
   'N', 'NNE', 'NE', 'ENE',
@@ -199,7 +200,7 @@ export default function InmetCorrelacao({ filteredData = [], selectedRegions = [
       option: {
         tooltip: {
           trigger: 'item',
-          formatter: (p) => `${it.mass} · ${p.name}: <strong>${fmtPct(Number(p.value), 1)}</strong>`
+          formatter: (p) => `${escapeHtml(it.mass)} · ${escapeHtml(p.name)}: <strong>${fmtPct(Number(p.value), 1)}</strong>`
         },
         polar: { radius: '78%' },
         angleAxis: {
@@ -286,7 +287,7 @@ export default function InmetCorrelacao({ filteredData = [], selectedRegions = [
             const v = p.value || []
             if (!v.length) return ''
             return [
-              `<strong>${p.name}</strong>`,
+              `<strong>${escapeHtml(p.name)}</strong>`,
               `Máx: ${fmtNum(Number(v[5]), 1)} ${unit}`,
               `Q3: ${fmtNum(Number(v[4]), 1)} ${unit}`,
               `Mediana: ${fmtNum(Number(v[3]), 1)} ${unit}`,
@@ -366,8 +367,8 @@ export default function InmetCorrelacao({ filteredData = [], selectedRegions = [
           if (!params?.length) return ''
           const idx = params[0].dataIndex
           const row = rows[idx]
-          const lines = params.map((p) => `${p.marker} ${p.seriesName}: <strong>${p.value ?? '—'}</strong>`)
-          return `<div><strong>${row.data}</strong> · ${row.massa}<br/>${lines.join('<br/>')}</div>`
+          const lines = params.map((p) => `${p.marker} ${escapeHtml(p.seriesName)}: <strong>${escapeHtml(p.value ?? '—')}</strong>`)
+          return `<div><strong>${escapeHtml(row.data)}</strong> · ${escapeHtml(row.massa)}<br/>${lines.join('<br/>')}</div>`
         }
       },
       legend: { bottom: 0, textStyle: { color: plotTheme.text, fontSize: 12 } },
@@ -428,7 +429,7 @@ export default function InmetCorrelacao({ filteredData = [], selectedRegions = [
           const p = params?.[0]
           if (!p) return ''
           const row = rows[p.dataIndex]
-          return `<strong>${row.data}</strong> · ${row.massa}<br/>Precipitação: <strong>${p.value ?? '—'} mm</strong>`
+          return `<strong>${escapeHtml(row.data)}</strong> · ${escapeHtml(row.massa)}<br/>Precipitação: <strong>${escapeHtml(p.value ?? '—')} mm</strong>`
         }
       },
       grid: { left: 10, right: 12, top: 16, bottom: 32, containLabel: true },

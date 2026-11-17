@@ -1,8 +1,15 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../supabaseClient'
 import { useAuth } from '../contexts/useAuth'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Hourglass, Eye, X } from 'lucide-react'
+import { getLegalDocInfo } from '../utils/legalDocs'
+
+const legalFiles = import.meta.glob('../content/legal/*.md', {
+  query: '?raw',
+  import: 'default',
+  eager: true
+})
 
 export default function Login({ onClose }) {
   const [loading, setLoading] = useState(false)
@@ -11,6 +18,7 @@ export default function Login({ onClose }) {
   const [username, setUsername] = useState('')
   const [fullName, setFullName] = useState('')
   const [isRegistering, setIsRegistering] = useState(false)
+  const [acceptedLegal, setAcceptedLegal] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
   const [statusMsg, setStatusMsg] = useState('')
   
@@ -44,14 +52,27 @@ export default function Login({ onClose }) {
         setLoading(false)
         return
       }
+      if (!acceptedLegal) {
+        setErrorMsg('Para criar uma conta, confirme a leitura dos Termos de Uso e da Política de Privacidade.')
+        setLoading(false)
+        return
+      }
 
+      const acceptedAt = new Date().toISOString()
+      const termosInfo = getLegalDocInfo('termos', legalFiles['../content/legal/termos.md'])
+      const privInfo = getLegalDocInfo('privacidade', legalFiles['../content/legal/privacidade.md'])
       const { data, error } = await supabase.auth.signUp({ 
         email: identifier.trim(), 
         password,
         options: {
           data: {
             username: username.trim(),
-            full_name: fullName.trim()
+            full_name: fullName.trim(),
+            legal_consents: [
+              { doc: 'termos', versao: termosInfo.versao, status: termosInfo.status, accepted_at: acceptedAt },
+              { doc: 'privacidade', versao: privInfo.versao, status: privInfo.status, accepted_at: acceptedAt }
+            ],
+            legal_accepted_at: acceptedAt
           }
         }
       })
@@ -270,9 +291,42 @@ export default function Login({ onClose }) {
                 }} 
               />
               
+              {isRegistering && (
+                <label
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: '8px',
+                    fontSize: '0.8125rem',
+                    color: 'var(--ink-muted)',
+                    cursor: 'pointer',
+                    lineHeight: 1.45,
+                    marginTop: '4px'
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={acceptedLegal}
+                    onChange={(e) => setAcceptedLegal(e.target.checked)}
+                    style={{ marginTop: '3px', accentColor: 'var(--accent)', flexShrink: 0 }}
+                  />
+                  <span>
+                    Li e concordo com os{' '}
+                    <Link to="/legal/termos" onClick={onClose} style={{ color: 'var(--accent)' }}>
+                      Termos de Uso
+                    </Link>{' '}
+                    e a{' '}
+                    <Link to="/legal/privacidade" onClick={onClose} style={{ color: 'var(--accent)' }}>
+                      Política de Privacidade
+                    </Link>
+                    .
+                  </span>
+                </label>
+              )}
+
               <button 
                 type="submit"
-                disabled={loading} 
+                disabled={loading || (isRegistering && !acceptedLegal)} 
                 className="btn-primary"
                 style={{ padding: '14px', marginTop: '8px', fontSize: '1rem', width: '100%' }}
               >

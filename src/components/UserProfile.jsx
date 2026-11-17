@@ -1,7 +1,8 @@
 import { useState, useEffect } from 'react'
-import { X, LogOut, Map, FileText, Calendar, Edit2, Check, Bookmark, ArrowRight, Loader } from 'lucide-react'
+import { X, LogOut, Map, FileText, Calendar, Edit2, Check, Bookmark, ArrowRight, Loader, Download, Trash2 } from 'lucide-react'
 import { useAuth } from '../contexts/useAuth'
 import { supabase } from '../supabaseClient'
+import { downloadBlobFile } from '../utils/exportHelpers'
 
 export default function UserProfile({ onClose, onLoadAnalysis }) {
   const { session, signOut } = useAuth()
@@ -22,6 +23,13 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
   const [loadingAnalyses, setLoadingAnalyses] = useState(true)
   const [analysesError, setAnalysesError] = useState('')
   const [analysesRetry, setAnalysesRetry] = useState(0)
+
+  // LGPD Data Export & Account Deletion State
+  const [privacyBusy, setPrivacyBusy] = useState(false)
+  const [privacyNotice, setPrivacyNotice] = useState('')
+  const [privacyError, setPrivacyError] = useState('')
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  const [deleteConfirmText, setDeleteConfirmText] = useState('')
 
   useEffect(() => {
     const handleKeyDown = (e) => {
@@ -88,6 +96,75 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
   const handleSignOut = async () => {
     await signOut()
     if (onClose) onClose()
+  }
+
+  const isRpcMissingError = (err) => {
+    const code = err?.code || ''
+    const msg = String(err?.message || '').toLowerCase()
+    return code === '42883' || code === 'PGRST202' || msg.includes('could not find the function') || msg.includes('does not exist')
+  }
+
+  const handleExportMyData = async () => {
+    setPrivacyBusy(true)
+    setPrivacyError('')
+    setPrivacyNotice('')
+    try {
+      const { data, error } = await supabase.rpc('export_my_data')
+      if (error) throw error
+      const json = JSON.stringify(data ?? {}, null, 2)
+      downloadBlobFile(json, 'climaweb_meus_dados.json', 'application/json;charset=utf-8;')
+      setPrivacyNotice('Seus dados pessoais foram baixados em climaweb_meus_dados.json.')
+    } catch (err) {
+      if (isRpcMissingError(err)) {
+        setPrivacyError('A função export_my_data ainda não está ativada no banco de dados nesta instalação.')
+      } else {
+        setPrivacyError(err?.message || 'Não foi possível exportar seus dados.')
+      }
+    } finally {
+      setPrivacyBusy(false)
+    }
+  }
+
+  const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || (import.meta.env.PROD ? '' : 'http://localhost:5000')
+
+  const handleDeleteMyAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== 'EXCLUIR') return
+    if (!BACKEND_URL) {
+      setPrivacyError('O serviço de exclusão de conta não está configurado nesta instalação. Contate o administrador.')
+      return
+    }
+    setPrivacyBusy(true)
+    setPrivacyError('')
+    setPrivacyNotice('')
+    try {
+      const resp = await fetch(`${BACKEND_URL.replace(/\/+$/, '')}/api/conta/excluir`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${session.access_token}`
+        }
+      })
+      if (!resp.ok) {
+        let detail = ''
+        try {
+          const body = await resp.json()
+          detail = body?.detail || body?.message || ''
+        } catch {
+          // ignore non-json error body
+        }
+        throw new Error(detail || `Erro ao excluir conta (HTTP ${resp.status}).`)
+      }
+      await signOut()
+      if (onClose) onClose()
+    } catch (err) {
+      if (err instanceof TypeError) {
+        setPrivacyError('Não foi possível conectar ao servidor de contas nesta instalação. Tente novamente mais tarde.')
+      } else {
+        setPrivacyError(err?.message || 'Não foi possível excluir a conta.')
+      }
+    } finally {
+      setPrivacyBusy(false)
+    }
   }
 
   const toggleEditMode = () => {
@@ -460,30 +537,96 @@ export default function UserProfile({ onClose, onLoadAnalysis }) {
               </div>
             </div>
 
+            {/* Privacidade e Dados (LGPD) */}
+            <div style={{ marginBottom: '20px', paddingTop: '14px', borderTop: '1px solid var(--rule)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <h3 style={{ fontSize: '0.8rem', color: 'var(--ink-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+                Privacidade e Dados (LGPD)
+              </h3>
+              {privacyNotice && (
+                <div role="status" style={{ fontSize: '0.8125rem', color: 'var(--success)', background: 'var(--field-fill)', border: '1px solid var(--success)', borderRadius: '6px', padding: '8px 10px' }}>
+                  {privacyNotice}
+                </div>
+              )}
+              {privacyError && (
+                <div role="alert" style={{ fontSize: '0.8125rem', color: 'var(--danger)', background: 'var(--field-fill)', border: '1px solid var(--danger)', borderRadius: '6px', padding: '8px 10px' }}>
+                  {privacyError}
+                </div>
+              )}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  onClick={handleExportMyData}
+                  disabled={privacyBusy}
+                  className="btn-secondary"
+                  style={{ flex: 1, minWidth: '150px', fontSize: '0.8125rem', padding: '8px 12px' }}
+                >
+                  <Download size={14} /> Baixar meus dados
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmDeleteOpen((v) => !v)
+                    setDeleteConfirmText('')
+                    setPrivacyError('')
+                  }}
+                  disabled={privacyBusy}
+                  className="btn-destructive"
+                  style={{ flex: 1, minWidth: '150px', fontSize: '0.8125rem', padding: '8px 12px' }}
+                >
+                  <Trash2 size={14} /> Excluir minha conta
+                </button>
+              </div>
+              {confirmDeleteOpen && (
+                <div style={{ padding: '12px', borderRadius: '6px', background: 'var(--paper)', border: '1px solid var(--danger)', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <p style={{ fontSize: '0.8125rem', color: 'var(--ink)' }}>
+                    Esta ação exclui permanentemente sua conta de autenticação, seu perfil e suas análises salvas, e anonimiza sua autoria nos registros de auditoria científica. Digite <strong>EXCLUIR</strong> para confirmar:
+                  </p>
+                  <input
+                    type="text"
+                    value={deleteConfirmText}
+                    onChange={(e) => setDeleteConfirmText(e.target.value)}
+                    placeholder="EXCLUIR"
+                    aria-label="Confirmação para excluir conta"
+                    className="premium-input"
+                  />
+                  <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteOpen(false)}
+                      className="btn-secondary"
+                      style={{ padding: '6px 10px', fontSize: '0.8125rem' }}
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDeleteMyAccount}
+                      disabled={privacyBusy || deleteConfirmText.trim().toUpperCase() !== 'EXCLUIR'}
+                      className="btn-destructive"
+                      style={{ padding: '6px 12px', fontSize: '0.8125rem' }}
+                    >
+                      Confirmar exclusão
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Ações */}
             <button
               onClick={handleSignOut}
-              className="btn-secondary"
+              className="btn-destructive"
               style={{
                 width: '100%',
-                padding: '14px',
-                fontSize: '1rem',
+                padding: '12px',
+                fontSize: '0.9375rem',
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: '8px',
-                color: '#ef4444',
-                borderColor: 'rgba(239, 68, 68, 0.3)',
-                backgroundColor: 'rgba(239, 68, 68, 0.05)'
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.15)';
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.backgroundColor = 'rgba(239, 68, 68, 0.05)';
+                gap: '8px'
               }}
             >
-              <LogOut size={20} /> Sair do Sistema
+              <LogOut size={18} /> Sair do Sistema
             </button>
           </>
         )}

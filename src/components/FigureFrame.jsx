@@ -1,8 +1,10 @@
 import { useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
 import { Download } from 'lucide-react'
 import MethodNote from './MethodNote'
 import { useExportMetadata } from '../context/useExportMetadata'
 import { exportPublicationPng, exportFigureSvg, downloadCsvExport } from '../utils/exportHelpers'
+import { fmtPct } from '../utils/format'
 
 export default function FigureFrame({
   title,
@@ -128,7 +130,18 @@ export default function FigureFrame({
 
       <div ref={contentRef}>{children}</div>
 
-      {caption && <div className="cw-figure-footer">{caption}</div>}
+      {(caption || meta.n > 0) && (
+        <div className="cw-figure-footer" style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', gap: '8px 16px' }}>
+          <span>{caption}</span>
+          {meta.n > 0 && (
+            <Link to="/legal/transparencia-ia" style={{ color: 'var(--ink-muted)', textDecoration: 'underline', textUnderlineOffset: '2px', whiteSpace: 'nowrap' }}>
+              {meta.auditedPct !== null && meta.auditedPct !== undefined
+                ? `Classificação por IA, auditada em ${fmtPct(meta.auditedPct, 1)}`
+                : 'Classificação por IA — transparência'}
+            </Link>
+          )}
+        </div>
+      )}
 
       <MethodNote howToRead={howToRead} method={method} />
     </figure>
