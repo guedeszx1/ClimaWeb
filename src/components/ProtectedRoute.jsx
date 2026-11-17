@@ -5,7 +5,7 @@ export default function ProtectedRoute({ children, allowedRoles }) {
   const { role, loading } = useAuth()
 
   if (loading) {
-    return <div style={{ color: 'white', padding: '2rem' }}>Carregando sessão...</div>
+    return <div style={{ color: 'var(--ink-muted)', padding: '2rem', textAlign: 'center' }}>Carregando sessão...</div>
   }
 
   // Se não houver role ou se for pendente, redireciona pro login

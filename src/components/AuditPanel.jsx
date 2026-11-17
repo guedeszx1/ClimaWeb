@@ -1,13 +1,25 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
 import { supabase } from '../supabaseClient'
-import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LabelList } from 'recharts'
-import { downloadChartAsPng } from '../utils/exportChart'
-import { GLOSSARIO } from '../constants/glossario'
-import { AlertTriangle, Calendar, FileEdit, Bot, Shield, Save, Image, Download, Microscope, ScrollText, Trash2, Lock } from 'lucide-react'
+import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LabelList, ErrorBar } from 'recharts'
+import { GLOSSARIO, normalizeMass } from '../constants/glossario'
+import { wilsonCI } from '../utils/stats'
+import { fmtInt, fmtNum, fmtPct } from '../utils/format'
+import FigureFrame from './FigureFrame'
+import GlossaryTerm from './GlossaryTerm'
+import MassBadge from './MassBadge'
+import {
+  isAudited,
+  isIaError,
+  STATUS_CORRIGIDO_ERRO,
+  STATUS_IA_NAO_VALIDADO,
+  STATUS_VALIDADO_ACERTO
+} from '../constants/climaStatus'
+import { AlertTriangle, Calendar, FileEdit, Bot, Shield, Save, Image, ScrollText, Trash2, Lock } from 'lucide-react'
 
 const IMAGE_SUFFIXES = ['0000_+0', '0000_+6', '0000_+12', '0000_+9', '1200_+0']
 
-export default function AuditPanel({ allData = [], onRefreshData, role }) {
+export default function AuditPanel({ allData = [], filteredData, onRefreshData, role }) {
+  const scopedData = filteredData ?? allData
   const [selectedDate, setSelectedDate] = useState('')
   const [selectedRegion, setSelectedRegion] = useState('')
   const [auditOverride, setAuditOverride] = useState({ key: '', iaCorrect: 'Sim', trueMass: 'mEc' })
@@ -18,13 +30,24 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
   // Image Viewer state
   const [activeImageTab, setActiveImageTab] = useState('official') // 'official' or 'gabarito'
   const [imageAttempt, setImageAttempt] = useState({ date: '', step: 0, error: false })
+  const [gabaritoError, setGabaritoError] = useState(false)
   const [fullscreenImage, setFullscreenImage] = useState(null)
 
-  // 1. Get list of unique dates for the dropdown
+  useEffect(() => {
+    if (!fullscreenImage) return
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setFullscreenImage(null)
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [fullscreenImage])
+
+  // 1. Get list of unique dates for the dropdown (respects active filters when available, falls back to full base for validation)
   const uniqueDates = useMemo(() => {
-    const dates = [...new Set(allData.map(item => item.data_exibicao))].filter(Boolean)
+    const source = scopedData.length > 0 ? scopedData : allData
+    const dates = [...new Set(source.map(item => item.data_exibicao))].filter(Boolean)
     return dates.sort((a, b) => b.localeCompare(a)) // Descending
-  }, [allData])
+  }, [scopedData, allData])
 
   const effectiveDate = selectedDate || uniqueDates[0] || ''
 
@@ -91,8 +114,8 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
         dailyGroups[date] = { date, total: 0, audited: 0, missing: [] }
       }
       dailyGroups[date].total++
-      const isAudited = item.status_informacao && !item.status_informacao.includes('100% IA')
-      if (isAudited) {
+      const recordAudited = isAudited(item.status_informacao)
+      if (recordAudited) {
         dailyGroups[date].audited++
       } else {
         dailyGroups[date].missing.push(item.regiao)
@@ -104,42 +127,41 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
       .sort((a, b) => b.date.localeCompare(a.date))
   }, [allData])
 
-  // 3. Filter audited records
+  // 3. Filter audited records (respects active sidebar/header filters)
   const auditedRecords = useMemo(() => {
-    return allData.filter(item => item.status_informacao && !item.status_informacao.includes('100% IA'))
-  }, [allData])
+    return scopedData.filter(item => isAudited(item.status_informacao))
+  }, [scopedData])
 
-  // 4. Statistics (Publication Quality)
+  // 4. Statistics (Publication Quality with Wilson 95% CI & row %)
   const statistics = useMemo(() => {
     const total = auditedRecords.length
     if (total === 0) {
-      return { total: 0, accuracy: 0, errors: 0, confusionMatrix: {}, regionAcc: [] }
+      return { total: 0, correctCount: 0, accuracy: 0, ciLow: 0, ciHigh: 0, errors: 0, confusionMatrix: {}, rowTotals: {}, regionAcc: [], maxMatrixVal: 0 }
     }
 
     let correctCount = 0
     const confusionMatrix = {}
+    const rowTotals = {}
     const regionStats = {}
 
-    // Initialize confusion matrix
     const masses = Object.keys(GLOSSARIO)
     masses.forEach(actual => {
       confusionMatrix[actual] = {}
+      rowTotals[actual] = 0
       masses.forEach(predicted => {
         confusionMatrix[actual][predicted] = 0
       })
     })
 
-    // Calculate accuracy and counts
     auditedRecords.forEach(item => {
-      const actual = item.massa_de_ar_final || 'Não Informada'
-      const predicted = item.massa_de_ar_ia || 'Não Informada'
-      const isCorrect = actual === predicted
+      const actual = normalizeMass(item.massa_de_ar_final)
+      const predicted = normalizeMass(item.massa_de_ar_ia)
+      const isCorrect = (item.massa_de_ar_final || 'Não Informada') === (item.massa_de_ar_ia || 'Não Informada')
 
       if (isCorrect) correctCount++
 
-      if (confusionMatrix[actual] && confusionMatrix[actual][predicted] !== undefined) {
-        confusionMatrix[actual][predicted]++
-      }
+      confusionMatrix[actual][predicted]++
+      rowTotals[actual]++
 
       const reg = item.regiao
       if (!regionStats[reg]) {
@@ -149,18 +171,27 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
       if (isCorrect) regionStats[reg].correct++
     })
 
-    const accuracy = (correctCount / total) * 100
+    const globalCi = wilsonCI(correctCount, total)
     const errors = total - correctCount
 
-    // Region stats formatted for scientific BarChart
-    const regionAcc = Object.entries(regionStats).map(([reg, stat]) => ({
-      name: reg,
-      Acurácia: Math.round((stat.correct / stat.total) * 100),
-      Erros: stat.total - stat.correct,
-      Total: stat.total
-    }))
+    const regionAcc = Object.entries(regionStats)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([reg, stat]) => {
+        const ci = wilsonCI(stat.correct, stat.total)
+        const acc = Number(ci.p.toFixed(1))
+        return {
+          name: reg,
+          label: `${reg} (n=${stat.total}${stat.total < 30 ? '*' : ''})`,
+          Acurácia: acc,
+          ciError: [Number((acc - ci.low).toFixed(1)), Number((ci.high - acc).toFixed(1))],
+          ciLow: ci.low,
+          ciHigh: ci.high,
+          Erros: stat.total - stat.correct,
+          Total: stat.total,
+          smallSample: stat.total < 30
+        }
+      })
 
-    // Find max value in matrix for opacity shading
     let maxMatrixVal = 0
     Object.values(confusionMatrix).forEach(row => {
       Object.values(row).forEach(val => {
@@ -168,7 +199,18 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
       })
     })
 
-    return { total, accuracy, errors, confusionMatrix, regionAcc, maxMatrixVal }
+    return {
+      total,
+      correctCount,
+      accuracy: globalCi.p,
+      ciLow: globalCi.low,
+      ciHigh: globalCi.high,
+      errors,
+      confusionMatrix,
+      rowTotals,
+      regionAcc,
+      maxMatrixVal
+    }
   }, [auditedRecords])
 
   // Save audit
@@ -180,7 +222,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
     setSuccessMsg('')
 
     const finalMass = iaCorrect === 'Sim' ? (currentRecord?.massa_de_ar_ia || 'Não Informada') : trueMass
-    const statusVal = iaCorrect === 'Sim' ? 'Validado Humano (IA Acertou)' : 'Corrigido Humano (IA Errou)'
+    const statusVal = iaCorrect === 'Sim' ? STATUS_VALIDADO_ACERTO : STATUS_CORRIGIDO_ERRO
     const now = new Date().toISOString().replace('T', ' ').substring(0, 19)
 
     try {
@@ -223,7 +265,7 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
         .from('clima_registros')
         .update({
           massa_de_ar_final: iaMass,
-          status_informacao: '100% IA (Não Validado)',
+          status_informacao: STATUS_IA_NAO_VALIDADO,
           data_verificacao: null
         })
         .match({
@@ -235,51 +277,56 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
       if (error) throw error
       if (!data?.length) throw new Error('nenhum registro foi atualizado. Verifique sua permissão.')
 
+      setSuccessMsg(`Validação de ${region} (${date}) resetada com sucesso.`)
+      setErrorMsg('')
       if (onRefreshData) {
         await onRefreshData()
       }
     } catch (err) {
       console.error(err)
-      alert(`Erro ao resetar registro: ${err.message}`)
+      setErrorMsg(`Erro ao resetar registro: ${err.message}`)
     }
   }
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '30px' }}>
 
-      {/* Todo list of incomplete audits */}
+      {/* Compact queue of incomplete audits */}
       {incompleteAudits.length > 0 && (
-        <div className="glass-card" style={{ padding: '20px', borderLeft: '4px solid var(--warning)' }}>
-          <h4 style={{ color: 'var(--text-primary)', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <AlertTriangle size={20} /> Auditorias Incompletas (To-Do List)
+        <div className="cw-surface" style={{ padding: '18px 20px' }}>
+          <h4 style={{ color: 'var(--ink)', marginBottom: '6px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Calendar size={18} /> Fila de auditoria
           </h4>
-          <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '14px' }}>
-            As datas a seguir possuem algumas regiões validadas e outras pendentes. Conclua-as para garantir a integridade da base de dados:
+          <p style={{ color: 'var(--ink-muted)', fontSize: '0.875rem', marginBottom: '12px' }}>
+            Base completa ({allData.length.toLocaleString('pt-BR')} registros): datas com regiões pendentes de revisão. As estatísticas e o histórico abaixo refletem os filtros ativos ({scopedData.length.toLocaleString('pt-BR')} registros).
           </p>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
-            {incompleteAudits.slice(0, 10).map(g => (
-              <div
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+            {incompleteAudits.slice(0, 10).map((g) => (
+              <button
                 key={g.date}
+                type="button"
                 onClick={() => {
                   setSelectedDate(g.date)
                   if (g.missing.length) setSelectedRegion(g.missing[0])
                 }}
+                className="btn-secondary"
                 style={{
-                  background: 'rgba(245, 158, 11, 0.1)',
-                  border: '1px solid rgba(245, 158, 11, 0.2)',
-                  padding: '8px 12px',
-                  borderRadius: '8px',
-                  cursor: 'pointer',
-                  fontSize: '0.8rem',
-                  transition: 'var(--transition-smooth)'
+                  padding: '6px 10px',
+                  fontSize: '0.8125rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  minHeight: '36px'
                 }}
-                className="hover-scale"
               >
-                <strong style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><Calendar size={14} /> {g.date}</strong> ({g.audited}/{g.total} regiões)
-                <div style={{ fontSize: '0.75rem', color: '#f59e0b', marginTop: '4px' }}>
-                  Falta: {g.missing.join(', ')}
-                </div>
-              </div>
+                <span className="tabular-nums" style={{ fontWeight: 600, color: 'var(--ink)' }}>{g.date}</span>
+                <span style={{ color: 'var(--ink-muted)' }}>
+                  ({g.audited}/{g.total})
+                </span>
+                <span className="tabular-nums" style={{ color: 'var(--warm)', fontWeight: 600 }}>
+                  −{g.missing.length} {g.missing.length === 1 ? 'região' : 'regiões'}
+                </span>
+              </button>
             ))}
           </div>
         </div>
@@ -289,16 +336,17 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
       <div className="responsive-grid-form-viewer">
 
         {/* Validation Form */}
-        <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column' }}>
-          <h4 style={{ color: 'var(--text-primary)', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <FileEdit size={20} /> Formulário de Validação Humana
+        <div className="cw-surface" style={{ padding: '22px', display: 'flex', flexDirection: 'column' }}>
+          <h4 style={{ color: 'var(--ink)', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <FileEdit size={18} /> Formulário de Validação Humana
           </h4>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', flexGrow: 1 }}>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Selecione a data da Carta (Calendário):</label>
+              <label htmlFor="audit-date-input" style={{ fontSize: '0.85rem', color: 'var(--ink-muted)' }}>Selecione a data da Carta (Calendário):</label>
               <input
+                id="audit-date-input"
                 type="date"
                 value={effectiveDate}
                 onChange={(e) => setSelectedDate(e.target.value)}
@@ -309,8 +357,9 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-              <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Selecione a Região a Avaliar:</label>
+              <label htmlFor="audit-region-select" style={{ fontSize: '0.85rem', color: 'var(--ink-muted)' }}>Selecione a Região a Avaliar:</label>
               <select
+                id="audit-region-select"
                 value={effectiveRegion}
                 onChange={(e) => setSelectedRegion(e.target.value)}
                 className="premium-select"
@@ -323,22 +372,22 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
             </div>
 
             {currentRecord && (
-              <div style={{ background: 'var(--bg-card-alt)', padding: '16px', borderRadius: '8px', border: '1px solid rgba(255,255,255,0.04)' }}>
-                <div style={{ marginBottom: '8px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Bot size={16} color="var(--text-muted)" /> <span style={{ color: 'var(--text-muted)' }}>Classificação da IA: </span>
-                  <strong style={{ color: GLOSSARIO[currentRecord.massa_de_ar_ia]?.cor || 'var(--text-primary)' }}>
-                    {currentRecord.massa_de_ar_ia}
-                  </strong>
+              <div style={{ paddingTop: '12px', borderTop: '1px solid var(--rule)', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ fontSize: '0.875rem', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <Bot size={15} color="var(--ink-muted)" />
+                  <span style={{ color: 'var(--ink-muted)' }}>Classificação da IA:</span>
+                  <MassBadge mass={currentRecord.massa_de_ar_ia} bold />
                 </div>
-                <div style={{ marginBottom: '12px', fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                  <Shield size={16} color="var(--text-muted)" /> <span style={{ color: 'var(--text-muted)' }}>Status Atual: </span>
-                  <span style={{ color: (currentRecord.status_informacao || '').includes('100% IA') ? '#f59e0b' : '#10b981', fontWeight: '500' }}>
+                <div style={{ fontSize: '0.875rem', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                  <Shield size={15} color="var(--ink-muted)" />
+                  <span style={{ color: 'var(--ink-muted)' }}>Status atual:</span>
+                  <span className={`cw-stamp ${!isAudited(currentRecord.status_informacao) ? 'cw-stamp--pending' : isIaError(currentRecord.status_informacao) ? 'cw-stamp--error' : 'cw-stamp--ok'}`}>
                     {currentRecord.status_informacao}
                   </span>
                 </div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', fontStyle: 'italic', background: 'rgba(0,0,0,0.2)', padding: '8px', borderRadius: '4px' }}>
+                <p style={{ fontSize: '0.875rem', color: 'var(--ink)', lineHeight: 1.5, borderLeft: '2px solid var(--rule-strong)', paddingLeft: '12px' }}>
                   {currentRecord.descricao || 'Sem descrição cadastrada para este registro.'}
-                </div>
+                </p>
               </div>
             )}
 
@@ -370,8 +419,9 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
 
             {iaCorrect === 'Não' && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
-                <label style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Verdadeira Massa de Ar atuante:</label>
+                <label htmlFor="audit-true-mass-select" style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>Verdadeira Massa de Ar atuante:</label>
                 <select
+                  id="audit-true-mass-select"
                   value={trueMass}
                   onChange={(e) => setAuditOverride({ key: currentRecordKey, iaCorrect, trueMass: e.target.value })}
                   className="premium-select"
@@ -383,8 +433,8 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
               </div>
             )}
 
-            {errorMsg && <div style={{ color: 'var(--danger)', fontSize: '0.85rem', marginTop: 'auto' }}>{errorMsg}</div>}
-            {successMsg && <div style={{ color: 'var(--success)', fontSize: '0.85rem', marginTop: 'auto' }}>{successMsg}</div>}
+            {errorMsg && <div role="alert" aria-live="polite" style={{ color: 'var(--danger)', fontSize: '0.85rem', marginTop: 'auto' }}>{errorMsg}</div>}
+            {successMsg && <div role="status" aria-live="polite" style={{ color: 'var(--success)', fontSize: '0.85rem', marginTop: 'auto' }}>{successMsg}</div>}
 
             <button
               onClick={handleSaveAudit}
@@ -402,55 +452,43 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
         </div>
 
         {/* Synoptic Chart & Bounding Boxes Image Viewer */}
-        <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-            <h4 style={{ color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <Image size={20} /> Visualizador de Imagens de Análise
+        <div className="cw-surface" style={{ padding: '22px', display: 'flex', flexDirection: 'column' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '10px' }}>
+            <h4 style={{ color: 'var(--ink)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Image size={18} /> Visualizador de Imagens de Análise
             </h4>
-            <div style={{ display: 'flex', gap: '6px', background: 'var(--border)', padding: '2px', borderRadius: '6px' }}>
+            <div className="cw-segmented" role="group" aria-label="Tipo de imagem de análise">
               <button
+                type="button"
+                className="cw-segmented-btn"
+                aria-pressed={activeImageTab === 'official'}
                 onClick={() => setActiveImageTab('official')}
-                style={{
-                  padding: '6px 12px',
-                  fontSize: '0.75rem',
-                  borderRadius: '4px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  backgroundColor: activeImageTab === 'official' ? 'var(--primary)' : 'transparent',
-                  color: 'var(--text-primary)',
-                  fontWeight: '600',
-                  transition: 'var(--transition-smooth)'
-                }}
               >
-                Carta Oficial
+                Carta oficial
               </button>
               <button
+                type="button"
+                className="cw-segmented-btn"
+                aria-pressed={activeImageTab === 'gabarito'}
                 onClick={() => setActiveImageTab('gabarito')}
-                style={{
-                  padding: '6px 12px',
-                  fontSize: '0.75rem',
-                  borderRadius: '4px',
-                  border: 'none',
-                  cursor: 'pointer',
-                  backgroundColor: activeImageTab === 'gabarito' ? 'var(--primary)' : 'transparent',
-                  color: 'var(--text-primary)',
-                  fontWeight: '600',
-                  transition: 'var(--transition-smooth)'
-                }}
               >
-                Gabarito (Bounding Boxes)
+                Gabarito com caixas
               </button>
             </div>
           </div>
 
-          <div style={{ flexGrow: 1, display: 'flex', justifyContent: 'center', alignItems: 'center', background: 'rgba(0,0,0,0.2)', borderRadius: '12px', padding: '10px', minHeight: '380px', overflow: 'hidden', border: '1px solid var(--border-subtle)' }}>
+          <div style={{ flexGrow: 1, display: 'flex', justifyContent: 'center', alignItems: 'center', background: 'var(--paper)', borderRadius: '6px', padding: '12px', minHeight: '360px', overflow: 'hidden', border: '1px solid var(--rule)' }}>
             {activeImageTab === 'official' ? (
               effectiveDate ? (
                 imageError ? (
-                  <div style={{ color: 'var(--text-secondary)', textAlign: 'center', padding: '20px' }}>
-                    <AlertTriangle size={48} style={{ marginBottom: '10px' }} />
-                    <strong style={{ color: 'var(--text-primary)', display: 'block', marginBottom: '6px' }}>Imagem Não Encontrada</strong>
-                    <span style={{ fontSize: '0.8rem' }}>Não foi possível carregar a carta do dia <strong>{effectiveDate}</strong>.<br />Certifique-se de que os arquivos do ano estão na pasta local e linkados no diretório public.</span>
+                  <div style={{ color: 'var(--ink-muted)', textAlign: 'center', padding: '20px', maxWidth: '38ch' }}>
+                    <AlertTriangle size={28} style={{ marginBottom: '8px', color: 'var(--warning)' }} />
+                    <strong style={{ color: 'var(--ink)', display: 'block', marginBottom: '4px', fontSize: '0.9375rem' }}>
+                      Carta indisponível
+                    </strong>
+                    <span style={{ fontSize: '0.875rem' }}>
+                      A carta deste dia ({effectiveDate}) não está disponível nesta instalação.
+                    </span>
                   </div>
                 ) : (
                   <img
@@ -458,22 +496,23 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
                     alt={`Carta Sinótica INMET - ${effectiveDate}`}
                     onError={handleImageError}
                     onClick={() => imageSrc && setFullscreenImage(imageSrc)}
-                    style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'contain', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', cursor: 'pointer' }}
+                    style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'contain', borderRadius: '6px', cursor: 'pointer' }}
                   />
                 )
               ) : (
-                <div style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Selecione uma data para carregar a Carta Sinótica correspondente.</div>
+                <div style={{ color: 'var(--ink-muted)', fontSize: '0.875rem' }}>Selecione uma data para carregar a Carta Sinótica correspondente.</div>
               )
+            ) : gabaritoError ? (
+              <div role="status" style={{ color: 'var(--ink-muted)', textAlign: 'center', padding: '20px', fontSize: '0.875rem', maxWidth: '38ch' }}>
+                O gabarito com caixas não está disponível nesta instalação.
+              </div>
             ) : (
               <img
                 src="/resultado_debug_inmet.jpg?v=2"
-                alt="Gabarito de Detecção da IA"
+                alt="Gabarito com caixas de detecção da IA"
                 onClick={() => setFullscreenImage("/resultado_debug_inmet.jpg?v=2")}
-                style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'contain', borderRadius: '8px', boxShadow: '0 4px 12px rgba(0,0,0,0.5)', cursor: 'pointer' }}
-                onError={(e) => {
-                  e.target.style.display = 'none';
-                  alert('Não foi possível carregar o arquivo resultado_debug_inmet.jpg no diretório public.');
-                }}
+                style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'contain', borderRadius: '6px', cursor: 'pointer' }}
+                onError={() => setGabaritoError(true)}
               />
             )}
           </div>
@@ -483,6 +522,9 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
 
       {fullscreenImage && (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Carta Sinótica Expandida"
           onClick={() => setFullscreenImage(null)}
           style={{
             position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
@@ -495,7 +537,14 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
             style={{ maxWidth: '95%', maxHeight: '95%', objectFit: 'contain', borderRadius: '8px', boxShadow: '0 10px 25px rgba(0,0,0,0.8)' }}
             alt="Carta Sinótica Expandida"
           />
-          <div style={{ position: 'absolute', top: '20px', right: '30px', color: '#fff', fontSize: '2rem', fontWeight: 'bold' }}>&times;</div>
+          <button
+            type="button"
+            aria-label="Fechar imagem expandida"
+            onClick={() => setFullscreenImage(null)}
+            style={{ position: 'absolute', top: '20px', right: '30px', color: '#fff', fontSize: '2rem', fontWeight: 'bold', background: 'transparent', border: 'none', cursor: 'pointer' }}
+          >
+            &times;
+          </button>
         </div>
       )}
 
@@ -503,121 +552,148 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
       <div className="responsive-grid-two-cols">
 
         {/* Statistical Overview (Scientific Publication Standards) */}
-        <div className="glass-card" style={{ padding: '24px' }}>
-          <h4 style={{ color: 'var(--text-primary)', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <Microscope size={20} /> Métricas de Desempenho e Matriz de Confusão
-          </h4>
+        <FigureFrame
+          title="Qual a acurácia da IA entre os registros auditados?"
+          caption={
+            statistics.total > 0
+              ? `N = ${fmtInt(statistics.total)} auditados (${fmtInt(statistics.correctCount)} acertos; IC 95% Wilson: ${fmtPct(statistics.ciLow, 1)}–${fmtPct(statistics.ciHigh, 1)}).`
+              : 'Nenhum registro auditado no recorte atual.'
+          }
+          howToRead={
+            <>
+              A <GlossaryTerm term="acurácia">acurácia</GlossaryTerm> mede quantas vezes a IA concordou com a revisão humana. Na matriz (<GlossaryTerm term="observado vs previsto">observado vs previsto</GlossaryTerm>), a diagonal verde mostra acertos e as porcentagens somam 100% por linha. Regiões marcadas com * possuem amostra reduzida (n &lt; 30).
+            </>
+          }
+          method="Intervalo de confiança de 95% calculado pelo método de Wilson (z = 1,96). As porcentagens da matriz de confusão são normalizadas por linha (total observado de cada massa)."
+          exportSpec={
+            statistics.total > 0
+              ? {
+                  description: 'acuracia_e_matriz_confusao',
+                  n: statistics.total,
+                  massesPresent: Object.keys(GLOSSARIO),
+                  csvHeaders: [
+                    { key: 'region', label: 'regiao' },
+                    { key: 'Total', label: 'n_auditados' },
+                    { key: 'Acurácia', label: 'acuracia_pct', format: (v) => Number(Number(v).toFixed(2)) },
+                    { key: 'ciLow', label: 'ic95_inf_pct', format: (v) => Number(Number(v).toFixed(2)) },
+                    { key: 'ciHigh', label: 'ic95_sup_pct', format: (v) => Number(Number(v).toFixed(2)) }
+                  ],
+                  csvRows: statistics.regionAcc || []
+                }
+              : undefined
+          }
+        >
           {statistics.total === 0 ? (
-            <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', padding: '60px 0', textAlign: 'center' }}>
+            <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', padding: '48px 0', textAlign: 'center' }}>
               Nenhum dado auditado disponível para gerar a análise estatística.
             </div>
           ) : (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-
-              {/* KPIs */}
-              <div className="responsive-grid-three-kpis">
-                <div style={{ background: 'var(--bg-card-alt)', padding: '14px', borderRadius: '8px', textAlign: 'center' }}>
-                  <div style={{ color: 'var(--text-muted)', fontSize: '0.8rem', fontWeight: 'bold' }}>Amostras (N)</div>
-                  <div style={{ fontSize: '1.4rem', fontWeight: 'bold', color: 'var(--text-primary)', marginTop: '4px' }}>{statistics.total}</div>
+              {/* Totals line */}
+              <div className="cw-totals-line">
+                <div className="cw-total-field">
+                  <span className="cw-total-label">Amostras auditadas (N)</span>
+                  <span className="cw-total-val">{fmtInt(statistics.total)}</span>
                 </div>
-                <div style={{ background: 'rgba(16, 185, 129, 0.05)', border: '1px solid rgba(16, 185, 129, 0.1)', padding: '14px', borderRadius: '8px', textAlign: 'center' }}>
-                  <div style={{ color: '#10b981', fontSize: '0.8rem', fontWeight: 'bold' }}>Acurácia Geral</div>
-                  <div style={{ fontSize: '1.4rem', fontWeight: 'bold', color: '#10b981', marginTop: '4px' }}>{statistics.accuracy.toFixed(1)}%</div>
+                <div className="cw-total-field">
+                  <span className="cw-total-label">Acurácia entre auditados (IC 95%)</span>
+                  <span className="cw-total-val">{fmtPct(statistics.accuracy, 1)}</span>
+                  <span className="cw-total-sub">
+                    {fmtInt(statistics.correctCount)}/{fmtInt(statistics.total)} · [{fmtPct(statistics.ciLow, 1)}–{fmtPct(statistics.ciHigh, 1)}]
+                  </span>
                 </div>
-                <div style={{ background: 'rgba(244, 63, 94, 0.05)', border: '1px solid rgba(244, 63, 94, 0.1)', padding: '14px', borderRadius: '8px', textAlign: 'center' }}>
-                  <div style={{ color: '#f43f5e', fontSize: '0.8rem', fontWeight: 'bold' }}>Divergências</div>
-                  <div style={{ fontSize: '1.4rem', fontWeight: 'bold', color: '#f43f5e', marginTop: '4px' }}>{statistics.errors}</div>
+                <div className="cw-total-field">
+                  <span className="cw-total-label"><GlossaryTerm term="divergência">Divergências</GlossaryTerm></span>
+                  <span className="cw-total-val" style={{ color: 'var(--stamp)' }}>{fmtInt(statistics.errors)}</span>
                 </div>
               </div>
 
-              {/* Confusion Matrix Table */}
+              {/* Confusion Matrix Table with row % */}
               <div>
-                <h5 style={{ color: 'var(--text-primary)', marginBottom: '8px', fontSize: '0.85rem', fontWeight: 'bold' }}>Matriz de Confusão (Observado vs Previsto)</h5>
-                <div style={{ overflowX: 'auto' }}>
-                  <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.75rem' }}>
+                <h5 style={{ color: 'var(--text-primary)', marginBottom: '8px', fontSize: '0.875rem', fontWeight: 600 }}>Matriz de Confusão (Observado × Previsto — contagem e % por linha)</h5>
+                <div className="premium-table-wrapper">
+                  <table className="premium-table" style={{ fontSize: '0.8125rem' }}>
                     <thead>
                       <tr>
-                        <th style={{ padding: '8px', borderBottom: '2px solid rgba(255,255,255,0.1)', color: 'var(--text-muted)', textAlign: 'left', fontWeight: 'bold' }}>Observado \ Previsto</th>
+                        <th>Obs. \ Prev.</th>
                         {Object.keys(GLOSSARIO).map(m => (
-                          <th key={m} style={{ padding: '8px', borderBottom: '2px solid rgba(255,255,255,0.1)', color: 'var(--text-secondary)', textAlign: 'center', fontWeight: 'bold' }}>{m}</th>
+                          <th key={m} style={{ textAlign: 'center' }}>{m}</th>
                         ))}
                       </tr>
                     </thead>
                     <tbody>
-                      {Object.entries(statistics.confusionMatrix).map(([actual, row]) => (
-                        <tr key={actual} style={{ borderBottom: '1px solid rgba(255,255,255,0.02)' }}>
-                          <td style={{ padding: '8px', color: 'var(--text-primary)', fontWeight: 'bold' }}>{actual}</td>
-                          {Object.entries(row).map(([predicted, count]) => {
-                            const isDiagonal = actual === predicted
-                            let cellBg = 'transparent'
-                            if (count > 0) {
-                              const opacity = statistics.maxMatrixVal > 0 ? (count / statistics.maxMatrixVal) * 0.8 + 0.15 : 0.15
-                              cellBg = isDiagonal ? `rgba(16, 185, 129, ${opacity})` : `rgba(244, 63, 94, ${opacity})`
-                            }
-                            return (
-                              <td
-                                key={predicted}
-                                style={{
-                                  padding: '8px',
-                                  textAlign: 'center',
-                                  backgroundColor: cellBg,
-                                  border: '1px solid rgba(255,255,255,0.03)',
-                                  color: count > 0 ? 'var(--text-primary)' : 'var(--border-light)',
-                                  fontWeight: count > 0 ? '600' : 'normal'
-                                }}
-                              >
-                                {count}
-                              </td>
-                            )
-                          })}
-                        </tr>
-                      ))}
+                      {Object.entries(statistics.confusionMatrix).map(([actual, row]) => {
+                        const rowSum = statistics.rowTotals[actual] || 0
+                        return (
+                          <tr key={actual}>
+                            <td style={{ fontWeight: 700 }}>{actual} (n={rowSum})</td>
+                            {Object.entries(row).map(([predicted, count]) => {
+                              const isDiagonal = actual === predicted
+                              const rowPct = rowSum > 0 ? fmtPct((count / rowSum) * 100, 1) : fmtPct(0, 1)
+                              let cellBg = 'transparent'
+                              if (count > 0) {
+                                const opacity = statistics.maxMatrixVal > 0 ? (count / statistics.maxMatrixVal) * 0.45 + 0.1 : 0.12
+                                cellBg = isDiagonal ? `rgba(21, 128, 61, ${opacity})` : `rgba(185, 28, 28, ${opacity})`
+                              }
+                              return (
+                                <td
+                                  key={predicted}
+                                  className="num"
+                                  style={{
+                                    textAlign: 'center',
+                                    backgroundColor: cellBg,
+                                    fontWeight: count > 0 ? 600 : 400
+                                  }}
+                                >
+                                  {count > 0 ? `${fmtInt(count)} (${rowPct})` : '0'}
+                                </td>
+                              )
+                            })}
+                          </tr>
+                        )
+                      })}
                     </tbody>
                   </table>
                 </div>
               </div>
 
-              {/* Accuracy by region (Scientific layout) */}
-              <div style={{ height: '220px', marginTop: '10px' }} id="chart-acuracia-regiao">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '8px' }}>
-                  <h5 style={{ color: 'var(--text-primary)', margin: 0, fontSize: '0.85rem', fontWeight: 'bold' }}>Acurácia Relativa por Região Geográfica (%)</h5>
-                  <button onClick={() => downloadChartAsPng('chart-acuracia-regiao', 'acuracia-regiao')} className="btn-secondary" style={{ padding: '4px 8px', fontSize: '0.65rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
-                    <Download size={14} /> Baixar PNG
-                  </button>
-                </div>
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={statistics.regionAcc} margin={{ top: 15, right: 5, left: -25, bottom: 20 }}>
+              {/* Accuracy by region with Wilson 95% CI ErrorBar */}
+              <div style={{ height: '260px', marginTop: '8px' }} id="chart-acuracia-regiao">
+                <h5 style={{ color: 'var(--text-primary)', marginBottom: '6px', fontSize: '0.875rem', fontWeight: 600 }}>
+                  Acurácia por região geográfica (IC 95% Wilson)
+                </h5>
+                <ResponsiveContainer width="100%" height="90%">
+                  <BarChart data={statistics.regionAcc} margin={{ top: 18, right: 12, left: -12, bottom: 24 }}>
                     <CartesianGrid strokeDasharray="3 3" stroke='var(--border)' />
-                    <XAxis
-                      dataKey="name"
-                      stroke='var(--text-secondary)'
-                      fontSize={11}
-                      label={{ value: 'Regiões', position: 'insideBottom', offset: -10, fill: 'var(--text-muted)', fontSize: 11 }}
-                    />
-                    <YAxis
-                      stroke='var(--text-secondary)'
-                      fontSize={11}
-                      domain={[0, 100]}
-                      label={{ value: 'Acurácia (%)', angle: -90, position: 'insideLeft', offset: 10, fill: 'var(--text-muted)', fontSize: 11 }}
-                    />
+                    <XAxis dataKey="label" stroke='var(--text-secondary)' fontSize={12} />
+                    <YAxis stroke='var(--text-secondary)' fontSize={12} domain={[0, 100]} unit="%" />
                     <Tooltip
-                      contentStyle={{ backgroundColor: 'var(--bg-card)', border: '1px solid rgba(255,255,255,0.1)', borderRadius: '8px', color: 'var(--text-primary)' }}
+                      formatter={(val, _name, item) => [
+                        `${fmtPct(Number(val), 1)} (IC 95%: ${fmtPct(item.payload.ciLow, 1)}–${fmtPct(item.payload.ciHigh, 1)}, n=${fmtInt(item.payload.Total)})`,
+                        'Acurácia'
+                      ]}
+                      contentStyle={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '6px', color: 'var(--text-primary)' }}
                     />
-                    <Bar isAnimationActive={false} dataKey="Acurácia" fill="rgba(99, 102, 241, 0.85)" radius={[4, 4, 0, 0]} maxBarSize={45}>
-                      <LabelList dataKey="Acurácia" position="top" fill='var(--text-primary)' fontSize={11} formatter={(val) => `${val}%`} style={{ fontWeight: '600' }} />
+                    <Bar isAnimationActive={false} dataKey="Acurácia" fill="var(--accent)" radius={[4, 4, 0, 0]} maxBarSize={24}>
+                      <ErrorBar dataKey="ciError" width={6} strokeWidth={1.5} stroke="var(--ink)" />
+                      <LabelList dataKey="Acurácia" position="top" fill='var(--text-primary)' fontSize={12} formatter={(val) => `${fmtNum(Number(val), 1)}%`} />
                     </Bar>
                   </BarChart>
                 </ResponsiveContainer>
               </div>
-
+              {statistics.regionAcc.some((r) => r.smallSample) && (
+                <div style={{ fontSize: '0.8125rem', color: 'var(--warning)' }}>
+                  * Atenção: regiões com n &lt; 30 apresentam intervalo de confiança amplo; interprete com cautela.
+                </div>
+              )}
             </div>
           )}
-        </div>
+        </FigureFrame>
 
         {/* Historical Audit Logs */}
-        <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column' }}>
-          <h4 style={{ color: 'var(--text-primary)', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-            <ScrollText size={20} /> Histórico de Auditorias e Correções
+        <div className="cw-surface" style={{ padding: '22px', display: 'flex', flexDirection: 'column' }}>
+          <h4 style={{ color: 'var(--ink)', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <ScrollText size={18} /> Histórico de Auditorias e Correções
           </h4>
           {auditedRecords.length === 0 ? (
             <div style={{ color: 'var(--text-secondary)', fontSize: '0.9rem', padding: '60px 0', textAlign: 'center', margin: 'auto' }}>
@@ -643,20 +719,11 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
                       <tr key={`${row.data_exibicao}-${row.regiao}`}>
                         <td style={{ fontWeight: '600' }}>{row.data_exibicao}</td>
                         <td>{row.regiao}</td>
-                        <td style={{ color: GLOSSARIO[row.massa_de_ar_ia]?.cor }}>{row.massa_de_ar_ia}</td>
-                        <td style={{ color: GLOSSARIO[row.massa_de_ar_final]?.cor, fontWeight: 'bold' }}>{row.massa_de_ar_final}</td>
+                        <td><MassBadge mass={row.massa_de_ar_ia} /></td>
+                        <td><MassBadge mass={row.massa_de_ar_final} bold /></td>
                         <td>
-                          <span
-                            style={{
-                              padding: '2px 8px',
-                              borderRadius: '4px',
-                              backgroundColor: iaCorrectVal === 'Sim' ? 'rgba(16, 185, 129, 0.1)' : 'rgba(244, 63, 94, 0.1)',
-                              color: iaCorrectVal === 'Sim' ? '#10b981' : '#f43f5e',
-                              fontWeight: '600',
-                              fontSize: '0.8rem'
-                            }}
-                          >
-                            {iaCorrectVal === 'Sim' ? 'Acerto' : 'Erro'}
+                          <span className={`cw-stamp ${iaCorrectVal === 'Sim' ? 'cw-stamp--ok' : 'cw-stamp--error'}`}>
+                            {iaCorrectVal === 'Sim' ? 'IA acertou' : 'Corrigido'}
                           </span>
                         </td>
                         <td>
@@ -664,21 +731,10 @@ export default function AuditPanel({ allData = [], onRefreshData, role }) {
                             onClick={() => handleResetRecord(row.data_exibicao, row.regiao, row.massa_de_ar_ia)}
                             disabled={role === 'guest'}
                             title={role === 'guest' ? 'Visitantes não podem editar registros' : ''}
-                            style={{
-                              background: 'transparent',
-                              border: 'none',
-                              color: 'var(--danger)',
-                              cursor: role === 'guest' ? 'not-allowed' : 'pointer',
-                              opacity: role === 'guest' ? 0.5 : 1,
-                              fontSize: '0.8rem',
-                              fontWeight: '600',
-                              padding: '4px 8px',
-                              borderRadius: '4px',
-                              transition: 'var(--transition-smooth)'
-                            }}
-                            className="btn-reset"
+                            className="btn-destructive"
+                            style={{ padding: '4px 10px', fontSize: '0.8125rem' }}
                           >
-                            <span style={{ display: 'flex', alignItems: 'center', gap: '4px' }}><Trash2 size={14} /> Resetar</span>
+                            <Trash2 size={13} /> Resetar
                           </button>
                         </td>
                       </tr>

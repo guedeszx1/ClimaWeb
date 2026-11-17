@@ -34,17 +34,18 @@ export default function Glossary() {
           return (
             <div 
               key={key} 
-              className="glass-card" 
+              className="cw-surface" 
               style={{ 
-                padding: '24px', 
-                borderLeft: `6px solid ${info.cor}`,
+                padding: '22px', 
                 display: 'flex', 
-                flexDirection: 'column',
-                transition: 'all 0.3s ease'
+                flexDirection: 'column'
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-                <h2 style={{ color: info.cor, fontSize: '1.8rem', fontWeight: '800' }}>{key}</h2>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <h3 style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', fontSize: '1.375rem', fontWeight: 600 }}>
+                  <span style={{ width: '10px', height: '10px', backgroundColor: info.cor, display: 'inline-block' }} />
+                  {key}
+                </h3>
                 <span 
                   style={{ 
                     fontSize: '0.8rem', 
@@ -80,7 +81,7 @@ export default function Glossary() {
                   style={{
                     background: 'transparent',
                     border: 'none',
-                    color: info.cor,
+                    color: 'var(--accent)',
                     fontWeight: '600',
                     cursor: 'pointer',
                     display: 'flex',

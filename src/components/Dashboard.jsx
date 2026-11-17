@@ -5,15 +5,23 @@ import { useAuth } from '../contexts/useAuth'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts'
 import { Cpu, Zap, Brain } from 'lucide-react'
 
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:5000'
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || (import.meta.env.PROD ? '' : 'http://localhost:5000')
 
 export default function Dashboard() {
   const { session } = useAuth()
   const [data, setData] = useState([])
   const [connected, setConnected] = useState(false)
 
+  const configError = !BACKEND_URL
+    ? 'Configuração ausente: defina VITE_BACKEND_URL para o ambiente de produção.'
+    : ''
+
   useEffect(() => {
     const token = session?.access_token
+    if (!BACKEND_URL || !token) {
+      return undefined
+    }
+
     const socket = io(BACKEND_URL, {
       auth: { token }
     })
@@ -31,7 +39,10 @@ export default function Dashboard() {
       })
     })
 
-    return () => socket.disconnect()
+    return () => {
+      setConnected(false)
+      socket.disconnect()
+    }
   }, [session?.access_token])
 
   const handleLogout = async () => {
@@ -55,34 +66,40 @@ export default function Dashboard() {
         </div>
       </div>
 
-      <div style={{ marginTop: '40px', height: '350px', background: '#1e1e1e', padding: '20px', borderRadius: '10px' }}>
+      {configError && (
+        <div role="alert" style={{ marginTop: '20px', padding: '14px 18px', borderRadius: '8px', background: 'rgba(239, 68, 68, 0.15)', border: '1px solid rgba(239, 68, 68, 0.4)', color: '#f87171', fontSize: '0.9rem' }}>
+          {configError}
+        </div>
+      )}
+
+      <div className="cw-surface" style={{ marginTop: '32px', height: '350px', padding: '20px' }}>
         <h3 style={{ marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Zap size={24} color="#8884d8" /> Uso de Processamento (CPU %)
+          <Zap size={24} color="var(--accent)" /> Uso de Processamento (CPU %)
         </h3>
         <ResponsiveContainer width="99%" height={250}>
           <LineChart data={data}>
-            <CartesianGrid strokeDasharray="3 3" stroke='var(--bg-card)' />
-            <XAxis dataKey="timestamp" tickFormatter={(time) => new Date(time * 1000).toLocaleTimeString()} stroke="#888" />
-            <YAxis domain={[0, 100]} stroke="#888" />
-            <Tooltip labelFormatter={(time) => new Date(time * 1000).toLocaleTimeString()} contentStyle={{ backgroundColor: '#222', border: 'none', color: 'var(--text-primary)' }} />
+            <CartesianGrid strokeDasharray="3 3" stroke='var(--hairline)' />
+            <XAxis dataKey="timestamp" tickFormatter={(time) => new Date(time * 1000).toLocaleTimeString()} stroke="var(--ink-muted)" />
+            <YAxis domain={[0, 100]} stroke="var(--ink-muted)" />
+            <Tooltip labelFormatter={(time) => new Date(time * 1000).toLocaleTimeString()} contentStyle={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--hairline)', color: 'var(--ink)' }} />
             <Legend />
-            <Line type="monotone" name="CPU (%)" dataKey="cpu" stroke="#8884d8" strokeWidth={3} isAnimationActive={false} dot={false} />
+            <Line type="monotone" name="CPU (%)" dataKey="cpu" stroke="var(--accent)" strokeWidth={2.5} isAnimationActive={false} dot={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>
 
-      <div style={{ marginTop: '40px', height: '350px', background: '#1e1e1e', padding: '20px', borderRadius: '10px' }}>
+      <div className="cw-surface" style={{ marginTop: '24px', height: '350px', padding: '20px' }}>
         <h3 style={{ marginBottom: '20px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <Brain size={24} color="#82ca9d" /> Consumo de Memória (RAM %)
+          <Brain size={24} color="var(--success)" /> Consumo de Memória (RAM %)
         </h3>
         <ResponsiveContainer width="99%" height={250}>
           <LineChart data={data}>
-            <CartesianGrid strokeDasharray="3 3" stroke='var(--bg-card)' />
-            <XAxis dataKey="timestamp" tickFormatter={(time) => new Date(time * 1000).toLocaleTimeString()} stroke="#888" />
-            <YAxis domain={[0, 100]} stroke="#888" />
-            <Tooltip labelFormatter={(time) => new Date(time * 1000).toLocaleTimeString()} contentStyle={{ backgroundColor: '#222', border: 'none', color: 'var(--text-primary)' }} />
+            <CartesianGrid strokeDasharray="3 3" stroke='var(--hairline)' />
+            <XAxis dataKey="timestamp" tickFormatter={(time) => new Date(time * 1000).toLocaleTimeString()} stroke="var(--ink-muted)" />
+            <YAxis domain={[0, 100]} stroke="var(--ink-muted)" />
+            <Tooltip labelFormatter={(time) => new Date(time * 1000).toLocaleTimeString()} contentStyle={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--hairline)', color: 'var(--ink)' }} />
             <Legend />
-            <Line type="monotone" name="RAM (%)" dataKey="ram_percent" stroke="#82ca9d" strokeWidth={3} isAnimationActive={false} dot={false} />
+            <Line type="monotone" name="RAM (%)" dataKey="ram_percent" stroke="var(--success)" strokeWidth={2.5} isAnimationActive={false} dot={false} />
           </LineChart>
         </ResponsiveContainer>
       </div>

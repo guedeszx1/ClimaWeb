@@ -1,0 +1,60 @@
+.ritmica-picker-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 210px;
+  gap: 16px;
+  align-items: start;
+}
+
+.ritmica-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.ritmica-main-grid.has-detail {
+  grid-template-columns: minmax(0, 1fr) 300px;
+}
+
+.ritmica-detail-aside {
+  padding-left: 16px;
+  border-left: 1px solid var(--rule);
+}
+
+.ritmica-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 960px) {
+  .ritmica-main-grid.has-detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ritmica-detail-aside {
+    padding-left: 0;
+    padding-top: 16px;
+    border-left: none;
+    border-top: 1px solid var(--rule);
+  }
+  .ritmica-compare-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 680px) {
+  .ritmica-picker-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+@media (max-width: 640px) {
+  .ritmica-section button,
+  .ritmica-section select,
+  .ritmica-section input[type="text"],
+  .ritmica-section input[type="date"],
+  .ritmica-section label:has(input[type="checkbox"]),
+  .ritmica-section label:has(input[type="radio"]) {
+    min-height: 44px;
+  }
+}

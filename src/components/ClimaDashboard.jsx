@@ -1,108 +1,177 @@
-import { useEffect, useState, useMemo, lazy, Suspense } from 'react'
-import { Link } from 'react-router-dom'
-import { Cloud, Sun, Moon, User, BarChart2, Search, BookOpen, RefreshCw, Scale, FlaskConical, BarChart3, Map, Bookmark, AlertTriangle, Sparkles, Cpu } from 'lucide-react'
-import { supabase } from '../supabaseClient'
+import { useCallback, useEffect, useState, useMemo, useRef, lazy, Suspense } from 'react'
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
+import { Sun, Moon, User, RefreshCw, AlertTriangle, Cpu, Menu, X } from 'lucide-react'
 import { useAuth } from '../contexts/useAuth'
-import BrazilMap from './BrazilMap'
-import { GLOSSARIO } from '../constants/glossario'
+import { isAudited, isIaError } from '../constants/climaStatus'
+import { fetchClimaRecords, saveUserAnalysis } from '../services/climaService'
+import { useClimaFilters } from '../hooks/useClimaFilters'
+import { ExportMetadataProvider } from '../context/ExportMetadataContext'
+import { buildClimaRecordsCsv, buildExportFilename, formatActiveFiltersSummary } from '../utils/csvExport'
+import { downloadBlobFile } from '../utils/exportHelpers'
+import FilterBar from './FilterBar'
+import TotalsLine from './TotalsLine'
+import FrontLine from './synoptic/FrontLine'
+import Isobars from './synoptic/Isobars'
+import Logo from './brand/Logo'
+import SaveAnalysisModal from './SaveAnalysisModal'
 import Login from './Login'
 import UserProfile from './UserProfile'
-import Plotly from 'plotly.js-dist-min'
-import createPlotlyComponent from 'react-plotly.js/factory'
-const Plot = createPlotlyComponent.default ? createPlotlyComponent.default(Plotly) : createPlotlyComponent(Plotly)
 
-const ClimaCharts = lazy(() => import('./ClimaCharts'))
-const Glossary = lazy(() => import('./Glossary'))
+const SpatialPanel = lazy(() => import('./SpatialPanel'))
+const MassasClimaSection = lazy(() => import('./MassasClimaSection'))
+const AnaliseRitmicaSection = lazy(() => import('./ritmica/AnaliseRitmicaSection'))
+const DailySection = lazy(() => import('./DailySection'))
 const AuditPanel = lazy(() => import('./AuditPanel'))
-const DataExplorer = lazy(() => import('./DataExplorer'))
+const ExploreSection = lazy(() => import('./ExploreSection'))
+const AboutSection = lazy(() => import('./AboutSection'))
+
+const getInitialTheme = () => {
+  try {
+    const saved = localStorage.getItem('climaweb-theme')
+    if (saved === 'light' || saved === 'dark') return saved
+  } catch {
+    // ignore storage access errors
+  }
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches) {
+    return 'dark'
+  }
+  return 'light'
+}
+
+const isNetworkFailure = (err) => {
+  const code = err?.code || err?.status
+  return err?.name === 'TypeError' || code === 'ENOTFOUND' || code === 'ECONNREFUSED' || code === 'FETCH_ERROR'
+}
+
+const NAV_SECTIONS = [
+  { to: '/dashboard', label: 'Visão geral', desc: 'Predominância regional das massas de ar e síntese do recorte.', end: true },
+  { to: '/dashboard/massas-clima', label: 'Massas × Clima', desc: 'Resposta das estações INMET e sazonalidade por massa de ar.' },
+  { to: '/dashboard/analise-ritmica', label: 'Análise rítmica', desc: 'Marcha diária das variáveis meteorológicas por estação.' },
+  { to: '/dashboard/dia-a-dia', label: 'Dia a dia', desc: 'Leitura sinótica diária, carta do INMET e estações por região.' },
+  { to: '/dashboard/auditoria', label: 'Auditoria', desc: 'Validação humana da IA, intervalo de confiança e matriz de confusão.' },
+  { to: '/dashboard/explorar', label: 'Explorar e exportar', desc: 'Tabela dinâmica multidimensional e exportação CSV.' },
+  { to: '/dashboard/sobre', label: 'Sobre', desc: 'Metodologia, modelo de estação, glossário e créditos UnB / LCGEA.' }
+]
+
+function SkeletonSheet() {
+  return (
+    <div className="cw-skeleton-sheet" aria-busy="true" aria-label="Carregando registros">
+      <div className="cw-skeleton-line" style={{ width: '42%', height: '20px' }} />
+      <div className="cw-skeleton-line" style={{ height: '180px' }} />
+      <div className="cw-skeleton-line" style={{ width: '68%' }} />
+    </div>
+  )
+}
 
 export default function ClimaDashboard() {
   const { role, session } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
   const [allData, setAllData] = useState([])
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState('')
+  const [refreshing, setRefreshing] = useState(false)
+  const [errorInfo, setErrorInfo] = useState(null)
   const [refreshTrigger, setRefreshTrigger] = useState(0)
 
-  // Sidebar Filter States
-  const [selectedYears, setSelectedYears] = useState([])
-  const [selectedRegions, setSelectedRegions] = useState([])
-  const [selectedSeasons, setSelectedSeasons] = useState([])
-  const [selectedMasses, setSelectedMasses] = useState([])
-  const [textSearch, setTextSearch] = useState('')
-  const [startDate, setStartDate] = useState('')
-  const [endDate, setEndDate] = useState('')
+  const filters = useClimaFilters(allData)
+  const {
+    selectedYears,
+    selectedRegions,
+    selectedSeasons,
+    selectedMasses,
+    selectedAuditStatuses,
+    onlyDivergent,
+    textSearch,
+    startDate,
+    endDate,
+    filteredData,
+    handleResetFilters,
+    handleLoadAnalysis
+  } = filters
 
-  // Selected Row for Daily Interactive Map (Tab 3)
   const [dailySelectedDate, setDailySelectedDate] = useState('')
+  const [dailyPageState, setDailyPageState] = useState({ key: '', page: 1 })
+  const filterKey = location.search
+  const dailyPage = dailyPageState.key === filterKey ? dailyPageState.page : 1
+  const setDailyPage = (updater) => {
+    setDailyPageState((prev) => {
+      const current = prev.key === filterKey ? prev.page : 1
+      const next = typeof updater === 'function' ? updater(current) : updater
+      return { key: filterKey, page: next }
+    })
+  }
 
-  // Active Tab
-  const [activeTab, setActiveTab] = useState('espacial')
-
-  // Save Analysis Modal States
   const [showSaveAnalysisModal, setShowSaveAnalysisModal] = useState(false)
-  const [saveTitle, setSaveTitle] = useState('')
-  const [saveDescription, setSaveDescription] = useState('')
   const [isSaving, setIsSaving] = useState(false)
-
-  // Modais de Login/Perfil
+  const [saveErrorMsg, setSaveErrorMsg] = useState('')
+  const [toastMsg, setToastMsg] = useState('')
   const [showLoginModal, setShowLoginModal] = useState(false)
   const [showProfileModal, setShowProfileModal] = useState(false)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const firstMobileNavRef = useRef(null)
+  const mobileMenuBtnRef = useRef(null)
+  const navRef = useRef(null)
+  const navLinkRefs = useRef({})
+  const prevFrontLeftRef = useRef(null)
+  const frontTravelTimerRef = useRef(null)
+  const [frontIndicator, setFrontIndicator] = useState({
+    left: 0,
+    width: 44,
+    ready: false,
+    animate: false,
+    travelling: false,
+    direction: 'right'
+  })
 
-  // Light / Dark theme
-  const [theme, setTheme] = useState(() => localStorage.getItem('climaweb-theme') || 'dark')
+  const [theme, setTheme] = useState(getInitialTheme)
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
-    localStorage.setItem('climaweb-theme', theme)
+    try {
+      localStorage.setItem('climaweb-theme', theme)
+    } catch {
+      // ignore storage quota/privacy errors
+    }
   }, [theme])
 
-  const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark')
+  useEffect(() => {
+    if (!mobileMenuOpen) return
+    firstMobileNavRef.current?.focus()
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false)
+        mobileMenuBtnRef.current?.focus()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [mobileMenuOpen])
 
-  // Fetch all records from Supabase in chunks of 1000
+  const toggleTheme = () => setTheme((t) => (t === 'light' ? 'dark' : 'light'))
+
   useEffect(() => {
     let cancelled = false
 
     const loadRecords = async () => {
       try {
-        const dataList = []
-        let start = 0
-        const chunkSize = 1000
-        let keepFetching = true
-
-        while (keepFetching) {
-          const { data, error: fetchError } = await supabase
-            .from('clima_registros')
-            .select('*')
-            .range(start, start + chunkSize - 1)
-            .order('data_exibicao', { ascending: false })
-            .order('regiao', { ascending: true }) // desempate: sem ele, páginas podem repetir ou pular linhas
-
-          if (fetchError) throw fetchError
-
-          if (data && data.length > 0) {
-            dataList.push(...data)
-            if (data.length < chunkSize) {
-              keepFetching = false
-            } else {
-              start += chunkSize
-            }
-          } else {
-            keepFetching = false
-          }
-        }
-
+        const dataList = await fetchClimaRecords({ forceRefresh: refreshTrigger > 0 })
         if (!cancelled) {
           setAllData(dataList)
-          setError('')
+          setErrorInfo(null)
         }
       } catch (err) {
         console.error('Erro ao buscar dados do clima:', err)
         if (!cancelled) {
-          setError(`Erro ao carregar dados: ${err.message}`)
+          setErrorInfo({
+            code: err?.code || err?.status || null,
+            message: err?.message || 'Erro desconhecido ao carregar dados.',
+            isNetwork: isNetworkFailure(err)
+          })
         }
       } finally {
         if (!cancelled) {
           setLoading(false)
+          setRefreshing(false)
         }
       }
     }
@@ -115,599 +184,304 @@ export default function ClimaDashboard() {
   }, [refreshTrigger])
 
   const handleRefresh = async () => {
-    setLoading(true)
-    setError('')
-    setRefreshTrigger(prev => prev + 1)
+    setRefreshing(true)
+    setErrorInfo(null)
+    setRefreshTrigger((prev) => prev + 1)
   }
 
-
-
-  // Extract unique filter options from the full dataset
-  const filterOptions = useMemo(() => {
-    const years = new Set()
-    const regions = new Set()
-    const seasons = new Set()
-    const masses = new Set()
-
-    allData.forEach(item => {
-      if (item.data_exibicao) {
-        const y = new Date(item.data_exibicao).getUTCFullYear()
-        if (y && !isNaN(y)) years.add(y)
-      }
-      if (item.regiao) regions.add(item.regiao)
-      if (item.estacao) seasons.add(item.estacao)
-      if (item.massa_de_ar_final) masses.add(item.massa_de_ar_final)
-    })
-
-    return {
-      years: [...years].sort((a, b) => b - a),
-      regions: [...regions].sort(),
-      seasons: [...seasons].sort(),
-      masses: [...masses].sort()
-    }
-  }, [allData])
-
-  // Reset Filters
-  const handleResetFilters = () => {
-    setSelectedYears([])
-    setSelectedRegions([])
-    setSelectedSeasons([])
-    setSelectedMasses([])
-    setTextSearch('')
-    setStartDate('')
-    setEndDate('')
+  const handleClearAll = () => {
+    handleResetFilters()
+    setDailySelectedDate('')
+    setDailyPageState({ key: '', page: 1 })
   }
 
-  // Load Filters from Saved Analysis
-  const handleLoadAnalysis = (filters) => {
-    if (!filters) return
-    setSelectedYears(filters.years || [])
-    setSelectedRegions(filters.regions || [])
-    setSelectedSeasons(filters.seasons || [])
-    setSelectedMasses(filters.masses || [])
-    setTextSearch(filters.textSearch || '')
-    setStartDate(filters.startDate || '')
-    setEndDate(filters.endDate || '')
-  }
-
-  // Save Analysis Form Handler
-  const handleSaveAnalysisSubmit = async (e) => {
-    e.preventDefault()
-    if (!saveTitle) return
+  const handleSaveAnalysisSubmit = async ({ title, description }) => {
     setIsSaving(true)
+    setSaveErrorMsg('')
     try {
-      const filters = {
-        years: selectedYears,
-        regions: selectedRegions,
-        seasons: selectedSeasons,
-        masses: selectedMasses,
-        textSearch,
-        startDate,
-        endDate
-      }
-
-      const { error } = await supabase
-        .from('user_saved_analyses')
-        .insert([{
-          user_id: session?.user?.id,
-          title: saveTitle,
-          description: saveDescription,
-          filters: filters
-        }])
-
-      if (error) throw error
+      await saveUserAnalysis({
+        userId: session?.user?.id,
+        title,
+        description,
+        filters: {
+          years: selectedYears,
+          regions: selectedRegions,
+          seasons: selectedSeasons,
+          masses: selectedMasses,
+          auditStatuses: selectedAuditStatuses,
+          onlyDivergent,
+          textSearch,
+          startDate,
+          endDate
+        }
+      })
 
       setShowSaveAnalysisModal(false)
-      setSaveTitle('')
-      setSaveDescription('')
-      alert('Análise salva com sucesso! Você pode acessá-la no seu Perfil.')
+      setToastMsg('Análise salva com sucesso! Você pode acessá-la no seu Perfil.')
     } catch (err) {
       console.error(err)
-      alert('Erro ao salvar análise.')
+      setSaveErrorMsg('Erro ao salvar análise. Tente novamente.')
     } finally {
       setIsSaving(false)
     }
   }
 
-  // Filter Data Dynamically
-  const filteredData = useMemo(() => {
-    return allData.filter(item => {
-      // Filter by Start Date
-      if (startDate && item.data_exibicao < startDate) return false
-      // Filter by End Date
-      if (endDate && item.data_exibicao > endDate) return false
-      // Filter by Years
-      if (selectedYears.length > 0) {
-        const itemYear = new Date(item.data_exibicao).getUTCFullYear()
-        if (!selectedYears.includes(itemYear)) return false
-      }
-      // Filter by Regions
-      if (selectedRegions.length > 0 && !selectedRegions.includes(item.regiao)) return false
-      // Filter by Seasons
-      if (selectedSeasons.length > 0 && !selectedSeasons.includes(item.estacao)) return false
-      // Filter by Air Masses
-      if (selectedMasses.length > 0 && !selectedMasses.includes(item.massa_de_ar_final)) return false
-      // Filter by Text Search
-      if (textSearch && !(item.descricao || '').toLowerCase().includes(textSearch.toLowerCase())) return false
-      return true
-    })
-  }, [allData, startDate, endDate, selectedYears, selectedRegions, selectedSeasons, selectedMasses, textSearch])
+  const { periodStart, periodEnd } = useMemo(() => {
+    if (filteredData.length === 0) return { periodStart: '', periodEnd: '' }
+    const dates = filteredData.map((d) => d.data_exibicao).filter(Boolean).sort()
+    return {
+      periodStart: dates[0] || '',
+      periodEnd: dates[dates.length - 1] || ''
+    }
+  }, [filteredData])
 
-  // Min and max limits for the entire dataset
   const dateLimitsAll = useMemo(() => {
     if (allData.length === 0) return { min: '', max: '' }
-    const dates = allData.map(item => item.data_exibicao).filter(Boolean).sort()
+    const dates = allData.map((item) => item.data_exibicao).filter(Boolean).sort()
     return {
       min: dates[0],
       max: dates[dates.length - 1]
     }
   }, [allData])
 
-  // Min and max limits for the filtered dataset (Tab 3 daily selection)
-  const uniqueFilteredDates = useMemo(() => {
-    return [...new Set(filteredData.map(item => item.data_exibicao))].filter(Boolean).sort((a, b) => b.localeCompare(a))
-  }, [filteredData])
-
-  const dateLimitsFiltered = useMemo(() => {
-    if (uniqueFilteredDates.length === 0) return { min: '', max: '' }
-    return {
-      min: uniqueFilteredDates[uniqueFilteredDates.length - 1],
-      max: uniqueFilteredDates[0]
-    }
-  }, [uniqueFilteredDates])
-
-  // Effective daily selected date derived from filteredData
-  const effectiveDailyDate = useMemo(() => {
-    if (uniqueFilteredDates.length === 0) return ''
-    return uniqueFilteredDates.includes(dailySelectedDate)
-      ? dailySelectedDate
-      : uniqueFilteredDates[0]
-  }, [uniqueFilteredDates, dailySelectedDate])
-
-  // KPIs
   const kpis = useMemo(() => {
-    if (filteredData.length === 0) return { total: 0, dominant: 'N/A', pctDominant: 0, validatedCount: 0, pctValidated: 0, iaErrorCount: 0 }
+    if (filteredData.length === 0) {
+      return { total: 0, distinctDays: 0, auditedCount: 0, iaCorrectCount: 0, iaAccuracy: null }
+    }
 
-    const total = filteredData.length
+    const daysSet = new Set()
+    let auditedCount = 0
+    let iaCorrectCount = 0
 
-    // Dominant Air Mass
-    const massCounts = {}
-    let validatedCount = 0
-    let iaErrorCount = 0
-
-    filteredData.forEach(item => {
-      const mass = item.massa_de_ar_final || 'Não Informada'
-      massCounts[mass] = (massCounts[mass] || 0) + 1
-
-      if (item.status_informacao && !item.status_informacao.includes('100% IA')) {
-        validatedCount++
-      }
-      if (item.status_informacao === 'Corrigido Humano (IA Errou)') {
-        iaErrorCount++
+    filteredData.forEach((item) => {
+      if (item.data_exibicao) daysSet.add(item.data_exibicao)
+      if (isAudited(item.status_informacao)) {
+        auditedCount++
+        if (!isIaError(item.status_informacao)) {
+          iaCorrectCount++
+        }
       }
     })
 
-    let dominant = 'Não Informada'
-    let maxCount = 0
-    Object.entries(massCounts).forEach(([mass, count]) => {
-      if (count > maxCount) {
-        maxCount = count
-        dominant = mass
-      }
-    })
-
-    const pctDominant = total > 0 ? (maxCount / total) * 100 : 0
-    const pctValidated = total > 0 ? (validatedCount / total) * 100 : 0
+    const iaAccuracy = auditedCount > 0 ? (iaCorrectCount / auditedCount) * 100 : null
 
     return {
-      total,
-      dominant,
-      pctDominant,
-      validatedCount,
-      pctValidated,
-      iaErrorCount
+      total: filteredData.length,
+      distinctDays: daysSet.size,
+      auditedCount,
+      iaAccuracy,
+      iaCorrectCount
     }
   }, [filteredData])
 
-  // Mode (most frequent) air mass per region in the current filtered dataset for spatial map coloring
-  const spatialRegionMap = useMemo(() => {
-    const regionMasses = {}
-    // Group by region
-    filteredData.forEach(item => {
-      const reg = item.regiao
-      const mass = item.massa_de_ar_final
-      if (!reg || !mass) return
-      if (!regionMasses[reg]) regionMasses[reg] = {}
-      regionMasses[reg][mass] = (regionMasses[reg][mass] || 0) + 1
+  const handleExportCSV = (useFinalClassification) => {
+    if (filteredData.length === 0) return
+    const csvContent = buildClimaRecordsCsv(filteredData, { useFinalClassification })
+    const periodSlug = periodStart && periodEnd ? `${periodStart}_a_${periodEnd}` : 'todo_periodo'
+    const filename = buildExportFilename({
+      section: 'explorar',
+      description: useFinalClassification ? 'classificacao_final' : 'predicao_ia',
+      period: periodSlug,
+      ext: 'csv'
     })
-
-    // Find the most frequent mass for each region
-    const result = {}
-    Object.entries(regionMasses).forEach(([reg, counts]) => {
-      let maxCount = 0
-      let topMass = 'Não Informada'
-      Object.entries(counts).forEach(([mass, count]) => {
-        if (count > maxCount) {
-          maxCount = count
-          topMass = mass
-        }
-      })
-      result[reg] = topMass
-    })
-
-    return result
-  }, [filteredData])
-
-  // Bar Chart data for Tab 1 (Air Mass occurrences counts)
-  const barChartSpatialData = useMemo(() => {
-    const counts = {}
-    Object.keys(GLOSSARIO).forEach(m => {
-      counts[m] = 0
-    })
-
-    filteredData.forEach(item => {
-      const mass = item.massa_de_ar_final || 'Não Informada'
-      if (counts[mass] !== undefined) counts[mass]++
-    })
-
-    return Object.entries(counts).map(([mass, count]) => ({
-      name: mass,
-      Dias: count,
-      fill: GLOSSARIO[mass]?.cor || 'var(--text-secondary)'
-    })).filter(item => item.Dias > 0).sort((a, b) => a.Dias - b.Dias) // sort ascending for horizontal bar chart
-  }, [filteredData])
-
-  const plotlySpatialLayout = useMemo(() => ({
-    paper_bgcolor: 'transparent',
-    plot_bgcolor: 'transparent',
-    font: { color: '#cbd5e1', family: 'Inter, sans-serif' },
-    margin: { t: 10, r: 20, l: 45, b: 40 },
-    xaxis: { gridcolor: 'rgba(255,255,255,0.1)', tickfont: { color: '#94a3b8' }, title: 'Frequência (Dias)' },
-    yaxis: { gridcolor: 'rgba(255,255,255,0.1)', tickfont: { color: '#94a3b8' } },
-    hovermode: 'closest'
-  }), [])
-
-  const treemapData = useMemo(() => {
-    const regionMap = {}
-    filteredData.forEach(item => {
-      const reg = item.regiao
-      const mass = item.massa_de_ar_final || 'Não Informada'
-      if (!reg) return
-      if (!regionMap[reg]) regionMap[reg] = {}
-      regionMap[reg][mass] = (regionMap[reg][mass] || 0) + 1
-    })
-
-    const labels = []
-    const parents = []
-    const values = []
-    const colors = []
-
-    let totalGeral = 0
-
-    Object.entries(regionMap).forEach(([region, massCounts]) => {
-      const regionTotal = Object.values(massCounts).reduce((a, b) => a + b, 0)
-      totalGeral += regionTotal
-
-      labels.push(region)
-      parents.push("Brasil")
-      values.push(regionTotal)
-      colors.push('rgba(15, 23, 42, 0.4)')
-
-      Object.entries(massCounts).forEach(([mass, count]) => {
-        labels.push(`${mass} (${region})`)
-        parents.push(region)
-        values.push(count)
-        colors.push(GLOSSARIO[mass]?.cor || 'var(--text-secondary)')
-      })
-    })
-
-    if (labels.length > 0) {
-      labels.push("Brasil")
-      parents.push("")
-      values.push(totalGeral)
-      colors.push('transparent')
-    }
-
-    return [{
-      type: "treemap",
-      labels: labels,
-      parents: parents,
-      values: values,
-      textinfo: "label+value+percent parent",
-      hoverinfo: "label+value+percent parent",
-      marker: { colors: colors },
-      branchvalues: "total",
-      tiling: { packing: "squarify" }
-    }]
-  }, [filteredData])
-
-  // Daily map records for Tab 3
-  const dailyMapData = useMemo(() => {
-    if (!effectiveDailyDate) return {}
-    const dayRecords = filteredData.filter(item => item.data_exibicao === effectiveDailyDate)
-    const mapping = {}
-    dayRecords.forEach(item => {
-      mapping[item.regiao] = item.massa_de_ar_final
-    })
-    return mapping
-  }, [filteredData, effectiveDailyDate])
-
-  // Specific selected row details for Tab 3
-  const dailySelectedRowDetails = useMemo(() => {
-    if (!effectiveDailyDate) return []
-    return filteredData.filter(item => item.data_exibicao === effectiveDailyDate)
-  }, [filteredData, effectiveDailyDate])
-
-  // Helper to handle multiselect click styling
-  const handleToggleFilter = (item, selectedList, setSelectedList) => {
-    if (selectedList.includes(item)) {
-      setSelectedList(selectedList.filter(x => x !== item))
-    } else {
-      setSelectedList([...selectedList, item])
-    }
+    downloadBlobFile(csvContent, filename, 'text/csv;charset=utf-8;')
   }
 
-  // Export CSV functions
-  const handleExportCSV = (includeValidactions) => {
-    if (filteredData.length === 0) return
+  const currentSec = NAV_SECTIONS.find((s) =>
+    s.end ? location.pathname === s.to || location.pathname === `${s.to}/` : location.pathname.startsWith(s.to)
+  ) || NAV_SECTIONS[0]
 
-    // Sem validações: a massa final volta a ser a classificada pela IA
-    const dataToExport = includeValidactions
-      ? filteredData
-      : filteredData.map(item => ({
-          ...item,
-          massa_de_ar_final: item.massa_de_ar_ia,
-          status_informacao: '100% IA (Revertido)'
-        }))
+  const measureFrontIndicator = useCallback((allowAnimate) => {
+    const navEl = navRef.current
+    const linkEl = navLinkRefs.current[currentSec.to]
+    if (!navEl || !linkEl) return
+    const navRect = navEl.getBoundingClientRect()
+    const linkRect = linkEl.getBoundingClientRect()
+    if (linkRect.width === 0) return
 
-    // Convert to CSV string
-    const headers = ['data_exibicao', 'regiao', 'massa_de_ar_ia', 'massa_de_ar_final', 'status_informacao', 'descricao', 'estacao', 'data_verificacao']
-    const csvRows = []
-    csvRows.push(headers.join(','))
+    const width = Math.max(36, Math.round(linkRect.width - 16))
+    const left = Math.round(linkRect.left - navRect.left + navEl.scrollLeft + (linkRect.width - width) / 2)
+    const prevLeft = prevFrontLeftRef.current
+    const reducedMotion = typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 
-    dataToExport.forEach(item => {
-      const values = headers.map(header => {
-        const val = item[header] || ''
-        const escaped = String(val).replace(/"/g, '""')
-        return `"${escaped}"`
+    if (prevLeft === null) {
+      prevFrontLeftRef.current = left
+      setFrontIndicator({ left, width, ready: true, animate: false, travelling: false, direction: 'right' })
+      return
+    }
+
+    const moved = Math.abs(left - prevLeft) > 1
+    const direction = left < prevLeft ? 'left' : 'right'
+    prevFrontLeftRef.current = left
+
+    if (allowAnimate && moved && !reducedMotion) {
+      if (frontTravelTimerRef.current) clearTimeout(frontTravelTimerRef.current)
+      setFrontIndicator({ left, width, ready: true, animate: true, travelling: true, direction })
+      frontTravelTimerRef.current = setTimeout(() => {
+        setFrontIndicator((prev) => ({ ...prev, travelling: false }))
+      }, 320)
+    } else {
+      setFrontIndicator((prev) => ({ ...prev, left, width, ready: true, animate: false, travelling: false }))
+    }
+  }, [currentSec.to])
+
+  useEffect(() => {
+    const id = requestAnimationFrame(() => measureFrontIndicator(true))
+    return () => cancelAnimationFrame(id)
+  }, [measureFrontIndicator])
+
+  useEffect(() => {
+    const onResize = () => measureFrontIndicator(false)
+    window.addEventListener('resize', onResize)
+    let ro = null
+    if (typeof ResizeObserver !== 'undefined' && navRef.current) {
+      ro = new ResizeObserver(() => measureFrontIndicator(false))
+      ro.observe(navRef.current)
+    }
+    if (document.fonts?.ready) {
+      document.fonts.ready.then(() => measureFrontIndicator(false)).catch(() => {})
+    }
+    return () => {
+      window.removeEventListener('resize', onResize)
+      ro?.disconnect()
+      if (frontTravelTimerRef.current) clearTimeout(frontTravelTimerRef.current)
+    }
+  }, [measureFrontIndicator])
+
+  const exportMeta = useMemo(() => {
+    const periodLabel = periodStart && periodEnd
+      ? `${periodStart} a ${periodEnd}`
+      : 'Todo o período'
+    return {
+      section: currentSec.label,
+      periodStart,
+      periodEnd,
+      periodLabel,
+      n: filteredData.length,
+      filtersSummary: formatActiveFiltersSummary({
+        selectedYears,
+        selectedRegions,
+        selectedSeasons,
+        selectedMasses,
+        selectedAuditStatuses,
+        onlyDivergent,
+        textSearch,
+        startDate,
+        endDate
       })
-      csvRows.push(values.join(','))
-    })
+    }
+  }, [
+    currentSec.label,
+    periodStart,
+    periodEnd,
+    filteredData.length,
+    selectedYears,
+    selectedRegions,
+    selectedSeasons,
+    selectedMasses,
+    selectedAuditStatuses,
+    onlyDivergent,
+    textSearch,
+    startDate,
+    endDate
+  ])
 
-    const csvContent = '\uFEFF' + csvRows.join('\n') // UTF-8 BOM
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.setAttribute('download', includeValidactions ? 'clima_dados_validados.csv' : 'clima_dados_originais_ia.csv')
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-    URL.revokeObjectURL(url)
+  const renderDataSection = (element) => {
+    if (loading) return <SkeletonSheet />
+    if (errorInfo) return null
+    if (filteredData.length === 0) {
+      const suggestion = textSearch.trim()
+        ? 'Remova ou altere o termo no campo Busca.'
+        : selectedAuditStatuses.length > 0 || onlyDivergent
+          ? 'Ajuste o campo Auditoria para incluir todos os status.'
+          : 'Amplie o Período, Regiões ou Massas no cabeçalho de identificação acima.'
+      return (
+        <div className="cw-surface" style={{ padding: '36px 24px', textAlign: 'center', color: 'var(--ink-muted)' }}>
+          <p style={{ color: 'var(--ink)', fontWeight: 500, marginBottom: '6px' }}>Nenhum registro corresponde aos filtros atuais.</p>
+          <p style={{ fontSize: '0.875rem', marginBottom: '16px' }}>{suggestion}</p>
+          <button type="button" onClick={handleClearAll} className="btn-secondary">
+            Limpar filtros
+          </button>
+        </div>
+      )
+    }
+    return element
   }
 
   return (
-    <div className="dashboard-grid">
+    <div className="cw-shell">
+      {/* App Bar */}
+      <header className="cw-header">
+        <div className="cw-container cw-header-inner">
+          <Link to={`/dashboard${location.search}`} className="cw-wordmark" aria-label="ClimaWeb">
+            <Logo size={24} hideTextOnNarrow={true} />
+          </Link>
 
-      {/* Sidebar Filter Panel */}
-      <aside className="dashboard-sidebar">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '14px', borderBottom: '1px solid var(--border)' }}>
-          <div>
-            <h2 style={{ fontSize: '1rem', fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '6px' }}><Cloud size={18} style={{ color: 'var(--primary)' }} /> ClimaWeb</h2>
-            <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', letterSpacing: '0.05em', textTransform: 'uppercase' }}>Painel Climatológico</span>
-          </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', alignItems: 'flex-end' }}>
-
-            <button onClick={toggleTheme} className="theme-toggle-btn" title="Alternar tema" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              {theme === 'dark' ? <Sun size={12} /> : <Moon size={12} />}
-              {theme === 'dark' ? 'Claro' : 'Escuro'}
-            </button>
-          </div>
-        </div>
-
-        <div style={{ borderBottom: '1px solid var(--border)', paddingBottom: '14px' }}>
-          <h3 style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginBottom: '10px', textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-            Filtros de Análise
-          </h3>
-
-          <div style={{ display: 'flex', gap: '6px', marginBottom: '14px', flexWrap: 'wrap' }}>
-            <button onClick={handleRefresh} className="btn-secondary" style={{ flex: 1, padding: '7px', fontSize: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
-              <RefreshCw size={14} /> Atualizar
-            </button>
-            <button onClick={handleResetFilters} className="btn-secondary" style={{ flex: 1, padding: '7px', fontSize: '0.75rem' }}>
-              Limpar
-            </button>
-            {session && (
-              <button
-                onClick={() => setShowSaveAnalysisModal(true)}
-                className="btn-primary"
-                style={{ flex: '1 1 100%', padding: '7px', fontSize: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px', marginTop: '4px' }}
+          <nav ref={navRef} className="cw-nav" aria-label="Seções do painel">
+            {NAV_SECTIONS.map((sec) => (
+              <NavLink
+                key={sec.to}
+                ref={(el) => {
+                  if (el) navLinkRefs.current[sec.to] = el
+                }}
+                to={`${sec.to}${location.search}`}
+                end={sec.end}
+                viewTransition
+                className={({ isActive }) => `cw-nav-link ${isActive ? 'active' : ''}`}
               >
-                <Bookmark size={14} /> Salvar Filtros
-              </button>
+                <span>{sec.label}</span>
+              </NavLink>
+            ))}
+            {frontIndicator.ready && (
+              <div
+                aria-hidden="true"
+                className={`cw-nav-front-indicator ${frontIndicator.animate ? 'is-animated' : ''}`}
+                style={{
+                  transform: `translateX(${frontIndicator.left}px)`,
+                  width: `${frontIndicator.width}px`
+                }}
+              >
+                <FrontLine
+                  width={frontIndicator.width}
+                  direction={frontIndicator.direction}
+                  travelling={frontIndicator.travelling}
+                />
+              </div>
             )}
-          </div>
+          </nav>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-
-            {/* Year filter */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-              <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Ano(s)</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px', maxHeight: '90px', overflowY: 'auto' }}>
-                {filterOptions.years.map(y => {
-                  const isActive = selectedYears.includes(y)
-                  return (
-                    <button
-                      key={y}
-                      onClick={() => handleToggleFilter(y, selectedYears, setSelectedYears)}
-                      style={{
-                        padding: '3px 8px',
-                        fontSize: '0.75rem',
-                        borderRadius: '4px',
-                        border: '1px solid',
-                        borderColor: isActive ? 'var(--primary)' : 'var(--border)',
-                        backgroundColor: isActive ? 'var(--primary-muted)' : 'transparent',
-                        color: isActive ? 'var(--primary)' : 'var(--text-secondary)',
-                        cursor: 'pointer',
-                        fontWeight: isActive ? '600' : '400'
-                      }}
-                    >
-                      {y}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Intervalo de Datas filter (Calendário) */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-              <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Período</label>
-              <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  className="premium-input"
-                  style={{ fontSize: '0.72rem', padding: '5px 7px', flex: 1, minWidth: 0 }}
-                  min={dateLimitsAll.min}
-                  max={dateLimitsAll.max}
-                />
-                <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)', flexShrink: 0 }}>a</span>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  className="premium-input"
-                  style={{ fontSize: '0.72rem', padding: '5px 7px', flex: 1, minWidth: 0 }}
-                  min={dateLimitsAll.min}
-                  max={dateLimitsAll.max}
-                />
-              </div>
-            </div>
-
-            {/* Region filter */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-              <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Região(ões)</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
-                {filterOptions.regions.map(r => {
-                  const isActive = selectedRegions.includes(r)
-                  return (
-                    <button key={r}
-                      onClick={() => handleToggleFilter(r, selectedRegions, setSelectedRegions)}
-                      style={{
-                        padding: '3px 8px', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid',
-                        borderColor: isActive ? 'var(--primary)' : 'var(--border)',
-                        backgroundColor: isActive ? 'var(--primary-muted)' : 'transparent',
-                        color: isActive ? 'var(--primary)' : 'var(--text-secondary)',
-                        cursor: 'pointer', fontWeight: isActive ? '600' : '400'
-                      }}
-                    >{r}</button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Season filter */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-              <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Estação(ões)</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
-                {filterOptions.seasons.map(s => {
-                  const isActive = selectedSeasons.includes(s)
-                  return (
-                    <button key={s}
-                      onClick={() => handleToggleFilter(s, selectedSeasons, setSelectedSeasons)}
-                      style={{
-                        padding: '3px 8px', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid',
-                        borderColor: isActive ? 'var(--primary)' : 'var(--border)',
-                        backgroundColor: isActive ? 'var(--primary-muted)' : 'transparent',
-                        color: isActive ? 'var(--primary)' : 'var(--text-secondary)',
-                        cursor: 'pointer', fontWeight: isActive ? '600' : '400'
-                      }}
-                    >{s}</button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Air Mass filter */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-              <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Massa(s) de Ar</label>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
-                {filterOptions.masses.map(m => {
-                  const isActive = selectedMasses.includes(m)
-                  return (
-                    <button key={m}
-                      onClick={() => handleToggleFilter(m, selectedMasses, setSelectedMasses)}
-                      style={{
-                        padding: '3px 8px', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid',
-                        borderColor: GLOSSARIO[m]?.cor || 'var(--border)',
-                        backgroundColor: isActive ? `${GLOSSARIO[m]?.cor || '#3b82f6'}22` : 'transparent',
-                        color: isActive ? 'var(--text-primary)' : 'var(--text-secondary)',
-                        cursor: 'pointer', fontWeight: isActive ? '600' : '400'
-                      }}
-                    >{m}</button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Text Search */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-              <label style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Busca Textual</label>
-              <input
-                type="text"
-                placeholder="frente fria, calor..."
-                value={textSearch}
-                onChange={(e) => setTextSearch(e.target.value)}
-                className="premium-input"
-                style={{ fontSize: '0.8rem' }}
-              />
-            </div>
-
-          </div>
-        </div>
-
-
-
-        <div className="unb-footer">
-          <div className="unb-logos-row">
-            <div className="unb-logo-wrap">
-              <img src="/unb_logo.png" alt="Logo UnB — Universidade de Brasília" />
-            </div>
-            <div className="unb-logo-wrap lcgea-logo-wrap">
-              <img src="/lcgea_logo.png" alt="Logo LCGEA" />
-            </div>
-          </div>
-          <div className="unb-footer-text">
-            <strong>Universidade de Brasília</strong>
-            LCGEA · Laboratório de Climatologia<br />
-            Geográfica<br />
-            Pesquisadores: Rafael Guedes e João Vitor · PIBIC
-          </div>
-        </div>
-      </aside>
-
-      {/* Main Content Area */}
-      <main style={{ display: 'flex', flexDirection: 'column', gap: '0', minWidth: 0, backgroundColor: 'var(--bg-primary)' }}>
-
-        {/* Header bar */}
-        <div style={{ padding: '14px 28px', borderBottom: '1px solid var(--border)', background: 'var(--bg-card)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <div>
-            <h1 style={{ fontSize: '1rem', color: 'var(--text-primary)', marginBottom: '2px', fontWeight: 700 }}>Painel Climatológico PIBIC — LCGEA / UnB</h1>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>
-              Análise sinótica · Universidade de Brasília · {filteredData.length} registros filtrados
-            </p>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-            <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '6px', borderRight: '1px solid var(--border)', paddingRight: '10px' }}>
-              {theme === 'dark' ? <Moon size={14} color="#3b82f6" /> : <Sun size={14} color="#f59e0b" />}
-              {theme === 'dark' ? 'Modo Escuro' : 'Modo Claro'}
-            </span>
-            <button onClick={toggleTheme} className="btn-secondary" style={{ padding: '6px 14px', fontSize: '0.78rem' }}>
-              {theme === 'dark' ? 'Mudar para Claro' : 'Mudar para Escuro'}
+          <div className="cw-header-actions no-print">
+            <button
+              ref={mobileMenuBtnRef}
+              type="button"
+              className="btn-secondary cw-mobile-menu-trigger"
+              aria-expanded={mobileMenuOpen}
+              aria-controls="mobile-sections-sheet"
+              onClick={() => setMobileMenuOpen((o) => !o)}
+              style={{ padding: '6px 10px', fontSize: '0.8125rem' }}
+            >
+              {mobileMenuOpen ? <X size={15} /> : <Menu size={15} />}
+              <span>Seções</span>
             </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={theme === 'light' ? 'Ativar tema escuro' : 'Ativar tema claro'}
+              className="btn-secondary cw-desktop-theme-btn"
+              style={{ padding: '6px 10px', fontSize: '0.8125rem' }}
+            >
+              {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
+              <span>{theme === 'light' ? 'Escuro' : 'Claro'}</span>
+            </button>
+
             {role === 'guest' ? (
-              <button onClick={() => setShowLoginModal(true)} className="btn-primary" style={{ padding: '6px 14px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px' }}>
+              <button
+                type="button"
+                onClick={() => setShowLoginModal(true)}
+                className="btn-primary"
+                style={{ padding: '6px 12px', fontSize: '0.8125rem' }}
+              >
                 <User size={14} /> Entrar
               </button>
             ) : (
@@ -716,15 +490,16 @@ export default function ClimaDashboard() {
                   <Link
                     to="/monitor"
                     className="btn-secondary"
-                    style={{ padding: '6px 12px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px', textDecoration: 'none' }}
+                    style={{ padding: '6px 10px', fontSize: '0.8125rem', textDecoration: 'none' }}
                   >
                     <Cpu size={14} /> Monitor VM
                   </Link>
                 )}
                 <button
+                  type="button"
                   onClick={() => setShowProfileModal(true)}
                   className="btn-primary"
-                  style={{ padding: '6px 14px', fontSize: '0.78rem', display: 'flex', alignItems: 'center', gap: '4px' }}
+                  style={{ padding: '6px 12px', fontSize: '0.8125rem' }}
                 >
                   <User size={14} /> Minhas Análises
                 </button>
@@ -733,481 +508,216 @@ export default function ClimaDashboard() {
           </div>
         </div>
 
-        <div style={{ padding: '24px 28px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-
-        {/* Banner de Próximas Atualizações */}
-        <div style={{
-          background: 'linear-gradient(135deg, rgba(59, 130, 246, 0.12) 0%, rgba(139, 92, 246, 0.08) 100%)',
-          border: '1px solid rgba(59, 130, 246, 0.3)',
-          borderRadius: '12px',
-          padding: '14px 20px',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: '16px',
-          backdropFilter: 'blur(10px)',
-          boxShadow: '0 4px 14px rgba(0, 0, 0, 0.15)'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-            <div style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '10px',
-              backgroundColor: 'rgba(59, 130, 246, 0.2)',
-              border: '1px solid rgba(59, 130, 246, 0.3)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              color: '#60a5fa',
-              flexShrink: 0
-            }}>
-              <Sparkles size={18} />
-            </div>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span style={{
-                  fontSize: '0.7rem',
-                  textTransform: 'uppercase',
-                  letterSpacing: '0.06em',
-                  fontWeight: 700,
-                  color: '#93c5fd',
-                  backgroundColor: 'rgba(59, 130, 246, 0.2)',
-                  border: '1px solid rgba(59, 130, 246, 0.35)',
-                  padding: '2px 7px',
-                  borderRadius: '6px'
-                }}>
-                  Em Breve
-                </span>
-                <strong style={{ fontSize: '0.92rem', color: 'var(--text-primary)' }}>
-                  Próximas Atualizações
-                </strong>
-              </div>
-              <p style={{ fontSize: '0.82rem', margin: '4px 0 0 0', color: 'var(--text-secondary)', lineHeight: '1.4' }}>
-                Novos recursos e aprimoramentos estão sendo preparados para a plataforma. Em breve divulgaremos o cronograma completo de novidades.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {error && (
-          <div style={{
-            backgroundColor: 'rgba(239, 68, 68, 0.15)',
-            border: '1px solid rgba(239, 68, 68, 0.4)',
-            borderRadius: '12px',
-            padding: '16px 20px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '16px',
-            color: '#f87171'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-              <AlertTriangle size={24} style={{ flexShrink: 0 }} />
-              <div>
-                <strong style={{ fontSize: '0.95rem' }}>Falha na Conexão com o Banco de Dados</strong>
-                <p style={{ fontSize: '0.82rem', margin: '4px 0 0 0', opacity: 0.9 }}>
-                  {error.includes('getaddrinfo') || error.includes('FetchError') || error.includes('Failed to fetch')
-                    ? 'O serviço de dados está temporariamente inacessível ou em manutenção. Por favor, tente novamente em instantes.'
-                    : error}
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={handleRefresh}
-              className="btn-secondary"
-              style={{ padding: '8px 16px', fontSize: '0.8rem', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '6px' }}
-            >
-              <RefreshCw size={14} /> Tentar Novamente
-            </button>
-          </div>
-        )}
-
-        {/* KPIs row */}
-        <div className="metrics-row">
-
-          <div className="glass-card metric-card">
-            <div>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Total de Registros</span>
-              <div className="metric-val">{kpis.total.toLocaleString()}</div>
-            </div>
-            <div className="metric-delta neutral">Filtrados na base</div>
-          </div>
-
-          <div className="glass-card metric-card" style={{ borderLeftColor: GLOSSARIO[kpis.dominant]?.cor || 'var(--primary)' }}>
-            <div>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Massa Dominante</span>
-              <div className="metric-val" style={{ color: GLOSSARIO[kpis.dominant]?.cor, fontSize: '1.3rem' }}>{kpis.dominant}</div>
-            </div>
-            <div className="metric-delta positive">{kpis.pctDominant.toFixed(1)}% do período</div>
-          </div>
-
-          <div className="glass-card metric-card" style={{ borderLeftColor: 'var(--success)' }}>
-            <div>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Dados Auditados</span>
-              <div className="metric-val">{kpis.validatedCount}</div>
-            </div>
-            <div className="metric-delta positive">{kpis.pctValidated.toFixed(1)}% da base</div>
-          </div>
-
-          <div className="glass-card metric-card" style={{ borderLeftColor: 'var(--danger)' }}>
-            <div>
-              <span style={{ fontSize: '0.72rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Divergências (IA Errou)</span>
-              <div className="metric-val" style={{ color: 'var(--danger)' }}>{kpis.iaErrorCount}</div>
-            </div>
-            <div className="metric-delta negative">Correções salvas</div>
-          </div>
-
-        </div>
-
-        {/* Tab System Header */}
-        <div className="tab-container">
-          <button
-            onClick={() => setActiveTab('espacial')}
-            className={`tab-button ${activeTab === 'espacial' ? 'active' : ''}`}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+        {/* Full-height push-down list for mobile sections (<=900px) */}
+        {mobileMenuOpen && (
+          <nav
+            id="mobile-sections-sheet"
+            aria-label="Seções do painel"
+            className="cw-mobile-nav-sheet"
           >
-            <BarChart2 size={16} /> Distribuição Espacial
-          </button>
-          <button
-            onClick={() => setActiveTab('sazonalidade')}
-            className={`tab-button ${activeTab === 'sazonalidade' ? 'active' : ''}`}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-          >
-            <BarChart3 size={16} /> Sazonalidade
-          </button>
-          <button
-            onClick={() => setActiveTab('diario')}
-            className={`tab-button ${activeTab === 'diario' ? 'active' : ''}`}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-          >
-            <Search size={16} /> Relatório Interativo Diário
-          </button>
-          <button
-            onClick={() => setActiveTab('guia')}
-            className={`tab-button ${activeTab === 'guia' ? 'active' : ''}`}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-          >
-            <BookOpen size={16} /> Guia de Massas de Ar
-          </button>
-          <button
-            onClick={() => setActiveTab('auditoria')}
-            className={`tab-button ${activeTab === 'auditoria' ? 'active' : ''}`}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-          >
-            <Scale size={16} /> Auditoria Pública
-          </button>
-          <button
-            onClick={() => setActiveTab('explorer')}
-            className={`tab-button ${activeTab === 'explorer' ? 'active' : ''}`}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
-          >
-            <FlaskConical size={16} /> Explorador de Dados
-          </button>
-
-        </div>
-
-        {/* Loading Indicator */}
-        {loading ? (
-          <div style={{ padding: '60px', textAlign: 'center', color: 'var(--text-muted)' }}>
-            <div style={{ display: 'inline-block', width: '24px', height: '24px', border: '2px solid var(--border)', borderTopColor: 'var(--primary)', borderRadius: '50%', animation: 'spin 1s linear infinite', marginBottom: '12px' }}></div>
-            <div style={{ fontSize: '0.875rem' }}>Carregando...</div>
-            <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-          </div>
-        ) : error ? null : filteredData.length === 0 ? (
-          <div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)', fontSize: '0.875rem', border: '1px dashed var(--border)', borderRadius: 'var(--radius)' }}>
-            Nenhum registro encontrado para os filtros aplicados.
-          </div>
-        ) : (
-          <div>
-
-            {/* TAB 1: Distribuição Espacial */}
-            {activeTab === 'espacial' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                <div className="responsive-grid-two-cols">
-                  <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column' }} id="chart-contagem-dias">
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-                      <div>
-                        <h4 style={{ color: 'var(--text-primary)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}><BarChart2 size={18} /> Contagem de Dias por Massa de Ar</h4>
-                        <p style={{ color: 'var(--text-secondary)', fontSize: '0.8rem', marginBottom: '24px' }}>Dias totais em que a massa esteve ativa (filtros aplicados)</p>
-                      </div>
-                    </div>
-
-                    <div style={{ width: '100%', height: '320px', marginTop: 'auto' }}>
-                      <Plot
-                        data={[{
-                          type: 'bar',
-                          x: barChartSpatialData.map(d => d.Dias),
-                          y: barChartSpatialData.map(d => d.name),
-                          orientation: 'h',
-                          marker: { color: barChartSpatialData.map(d => d.fill) },
-                          text: barChartSpatialData.map(d => String(d.Dias)),
-                          textposition: 'auto',
-                          hoverinfo: 'y+text'
-                        }]}
-                        layout={{
-                          ...plotlySpatialLayout,
-                          autosize: true
-                        }}
-                        style={{ width: '100%', height: '100%' }}
-                        useResizeHandler={true}
-                        config={{ responsive: true, displaylogo: false }}
-                      />
-                    </div>
-                  </div>
-
-                  <BrazilMap regionMassMap={spatialRegionMap} title="Geral (Moda por Região)" />
-                </div>
-
-                {/* Treemap Section */}
-                <div className="glass-card" style={{ padding: '24px' }}>
-                  <div style={{ marginBottom: '16px' }}>
-                    <h4 style={{ color: 'var(--text-primary)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}><Map size={18} /> Proporção Geográfica (Treemap)</h4>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>Mapeamento hierárquico das massas de ar por região do Brasil</p>
-                  </div>
-                  <div style={{ width: '100%', height: '400px' }}>
-                    <Plot
-                      data={treemapData}
-                      layout={{
-                        ...plotlySpatialLayout,
-                        margin: { t: 10, l: 10, r: 10, b: 10 },
-                        autosize: true
-                      }}
-                      style={{ width: '100%', height: '100%' }}
-                      useResizeHandler={true}
-                      config={{ responsive: true, displaylogo: false }}
-                    />
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* TAB 2: Sazonalidade (Charts) */}
-            {activeTab === 'sazonalidade' && (
-              <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Carregando gráficos...</div>}>
-                <ClimaCharts filteredData={filteredData} />
-              </Suspense>
-            )}
-
-            {/* TAB 3: Explorador de Dados (Graphic Walker) */}
-            {activeTab === 'explorer' && (
-              <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Carregando explorador de dados...</div>}>
-                <DataExplorer filteredData={filteredData} role={role} />
-              </Suspense>
-            )}
-
-            {/* TAB 4: Relatório Diário (Interactive Table + Map) */}
-            {activeTab === 'diario' && (
-              <div className="responsive-grid-two-cols-asymmetric">
-
-                <div className="glass-card" style={{ padding: '24px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                  <div>
-                    <h4 style={{ color: 'var(--text-primary)', marginBottom: '6px' }}>📅 Laboratório Sinótico Diário</h4>
-                    <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem' }}>
-                      Selecione uma data no calendário ou na tabela abaixo para carregar as massas de ar correspondentes no mapa ao lado.
-                    </p>
-                  </div>
-
-                  <div style={{ display: 'flex', gap: '16px', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', flex: 1, minWidth: '180px' }}>
-                      <label style={{ fontSize: '0.8rem', color: 'var(--text-secondary)' }}>Selecione a Data (Calendário):</label>
-                      <input
-                        type="date"
-                        value={effectiveDailyDate}
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            setDailySelectedDate(e.target.value)
-                          }
-                        }}
-                        className="premium-input"
-                        style={{ width: '100%', padding: '8px 12px' }}
-                        min={dateLimitsFiltered.min}
-                        max={dateLimitsFiltered.max}
-                      />
-                    </div>
-                    <div style={{ display: 'flex', gap: '8px', flex: 1.2, minWidth: '220px' }}>
-                      <button
-                        onClick={() => handleExportCSV(true)}
-                        className="btn-primary"
-                        style={{ padding: '10px 12px', fontSize: '0.8rem', flex: 1 }}
-                      >
-                        📥 CSV Validada
-                      </button>
-                      <button
-                        onClick={() => handleExportCSV(false)}
-                        className="btn-secondary"
-                        style={{ padding: '10px 12px', fontSize: '0.8rem', flex: 1 }}
-                      >
-                        📥 CSV IA
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="premium-table-wrapper" style={{ maxHeight: '480px', overflowY: 'auto' }}>
-                    <table className="premium-table">
-                      <thead>
-                        <tr>
-                          <th>Data Exibição</th>
-                          <th>Região</th>
-                          <th>Massa Final</th>
-                          <th>Estação</th>
-                          <th>Status Validação</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredData.map(item => {
-                          const isSelected = item.data_exibicao === effectiveDailyDate
-                          return (
-                            <tr
-                              key={`${item.data_exibicao}-${item.regiao}`}
-                              className={isSelected ? 'selected' : ''}
-                              onClick={() => setDailySelectedDate(item.data_exibicao)}
-                              style={{ cursor: 'pointer' }}
-                            >
-                              <td style={{ fontWeight: 'bold' }}>{item.data_exibicao}</td>
-                              <td>{item.regiao}</td>
-                              <td style={{ color: GLOSSARIO[item.massa_de_ar_final]?.cor, fontWeight: '600' }}>{item.massa_de_ar_final}</td>
-                              <td>{item.estacao}</td>
-                              <td>
-                                <span style={{
-                                  fontSize: '0.75rem',
-                                  padding: '2px 6px',
-                                  borderRadius: '4px',
-                                  backgroundColor: item.status_informacao && item.status_informacao.includes('100% IA') ? 'var(--border)' : 'rgba(16, 185, 129, 0.1)',
-                                  color: item.status_informacao && item.status_informacao.includes('100% IA') ? 'var(--text-muted)' : '#10b981'
-                                }}>
-                                  {item.status_informacao || 'Não Validado'}
-                                </span>
-                              </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
-                  {effectiveDailyDate ? (
-                    <>
-                      <BrazilMap
-                        regionMassMap={dailyMapData}
-                        title={`Data: ${effectiveDailyDate}`}
-                      />
-
-                      {/* Show detail cards for regions on that day */}
-                      <div className="glass-card" style={{ padding: '20px' }}>
-                        <h4 style={{ color: 'var(--text-primary)', marginBottom: '12px', fontSize: '1rem' }}>📝 Boletim Sinótico - {effectiveDailyDate}</h4>
-                        <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                          {dailySelectedRowDetails.map(item => (
-                            <div
-                              key={item.regiao}
-                              style={{
-                                borderLeft: `3px solid ${GLOSSARIO[item.massa_de_ar_final]?.cor || 'var(--text-muted)'}`,
-                                paddingLeft: '10px',
-                                background: 'var(--bg-card-alt)',
-                                padding: '8px',
-                                borderRadius: '4px'
-                              }}
-                            >
-                              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.85rem' }}>
-                                <strong>Região {item.regiao}</strong>
-                                <span style={{ color: GLOSSARIO[item.massa_de_ar_final]?.cor, fontWeight: 'bold' }}>{item.massa_de_ar_final}</span>
-                              </div>
-                              {item.descricao && (
-                                <p style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px', fontStyle: 'italic' }}>
-                                  "{item.descricao}"
-                                </p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="glass-card" style={{ padding: '40px', textAlign: 'center', color: 'var(--text-secondary)' }}>
-                      Selecione um registro na tabela para visualizar o mapa diário interativo.
-                    </div>
+            <div className="cw-container cw-mobile-nav-list">
+              {NAV_SECTIONS.map((sec, idx) => (
+                <NavLink
+                  key={sec.to}
+                  ref={idx === 0 ? firstMobileNavRef : undefined}
+                  to={`${sec.to}${location.search}`}
+                  end={sec.end}
+                  viewTransition
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={({ isActive }) => `cw-nav-link ${isActive ? 'active' : ''}`}
+                >
+                  {({ isActive }) => (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '10px', justifyContent: 'space-between', width: '100%' }}>
+                      <span>{sec.label}</span>
+                      {isActive && <FrontLine width={36} />}
+                    </span>
                   )}
-                </div>
-
+                </NavLink>
+              ))}
+              <div style={{ paddingTop: '8px', marginTop: '6px', borderTop: '1px solid var(--rule)' }}>
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  className="btn-secondary"
+                  style={{ width: '100%', justifyContent: 'flex-start' }}
+                >
+                  {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
+                  <span>{theme === 'light' ? 'Alternar para tema escuro' : 'Alternar para tema claro'}</span>
+                </button>
               </div>
-            )}
-
-            {/* TAB 4: Guia de Massas de Ar */}
-            {activeTab === 'guia' && (
-              <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Carregando guia...</div>}>
-                <Glossary />
-              </Suspense>
-            )}
-
-            {/* TAB 5: Auditoria */}
-            {activeTab === 'auditoria' && (
-              <Suspense fallback={<div style={{ padding: '40px', textAlign: 'center', color: 'var(--text-muted)' }}>Carregando auditoria...</div>}>
-                <AuditPanel allData={allData} onRefreshData={handleRefresh} role={role} />
-              </Suspense>
-            )}
-
-
-
-          </div>
+            </div>
+          </nav>
         )}
+      </header>
 
-        </div>{/* end padding wrapper */}
-      </main>
+      {/* Section Header Band with faint Isobars */}
+      <div className="cw-section-band">
+        <Isobars />
+        <div className="cw-container cw-section-band-text">
+          <h1 style={{ fontSize: '1.5rem', marginBottom: '2px' }}>{currentSec.label}</h1>
+          <p style={{ fontSize: '0.875rem', color: 'var(--ink-muted)' }}>{currentSec.desc}</p>
+        </div>
+      </div>
 
-      {/* Modais */}
-      {showLoginModal && (
-        <Login onClose={() => setShowLoginModal(false)} />
+      {/* Standard Sticky Filter Bar (hidden on Sobre where filters do not apply) */}
+      {currentSec.to !== '/dashboard/sobre' && (
+        <FilterBar
+          filters={filters}
+          dateLimitsAll={dateLimitsAll}
+          filteredCount={filteredData.length}
+          loading={loading}
+          refreshing={refreshing}
+          onRefresh={handleRefresh}
+          onReset={handleClearAll}
+          canSave={Boolean(session)}
+          onOpenSaveModal={() => {
+            setSaveErrorMsg('')
+            setShowSaveAnalysisModal(true)
+          }}
+        />
       )}
+
+      {/* Main Content */}
+      <ExportMetadataProvider value={exportMeta}>
+      <main className="cw-main">
+        <div className="cw-container" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+          {toastMsg && (
+            <div role="status" aria-live="polite" className="cw-surface" style={{ padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderColor: 'var(--ink)', color: 'var(--ink)', fontSize: '0.875rem' }}>
+              <span>{toastMsg}</span>
+              <button type="button" onClick={() => setToastMsg('')} aria-label="Fechar aviso" className="btn-secondary" style={{ padding: '2px 8px' }}>
+                &times;
+              </button>
+            </div>
+          )}
+
+          {errorInfo && (
+            <div role="alert" className="cw-surface" style={{ padding: '16px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '16px', borderColor: 'var(--stamp)', color: 'var(--stamp)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                <AlertTriangle size={20} style={{ flexShrink: 0 }} />
+                <div>
+                  <strong style={{ fontSize: '0.9375rem' }}>Falha na conexão com o banco de dados</strong>
+                  <p style={{ fontSize: '0.8125rem', marginTop: '2px', color: 'var(--ink-muted)' }}>
+                    {errorInfo.isNetwork
+                      ? 'Não foi possível alcançar o Supabase. Verifique a conexão e tente novamente.'
+                      : errorInfo.message}
+                  </p>
+                </div>
+              </div>
+              <button type="button" onClick={handleRefresh} className="btn-secondary" style={{ whiteSpace: 'nowrap' }}>
+                <RefreshCw size={14} /> Tentar novamente
+              </button>
+            </div>
+          )}
+
+          <div key={currentSec.to} className="cw-section-enter">
+          <Routes>
+            <Route
+              index
+              element={renderDataSection(
+                <div className="cw-stack-lg">
+                  <TotalsLine
+                    total={kpis.total}
+                    distinctDays={kpis.distinctDays}
+                    periodStart={periodStart}
+                    periodEnd={periodEnd}
+                    auditedCount={kpis.auditedCount}
+                    iaCorrectCount={kpis.iaCorrectCount}
+                    iaAccuracy={kpis.iaAccuracy}
+                  />
+                  <Suspense fallback={<SkeletonSheet />}>
+                    <SpatialPanel filteredData={filteredData} theme={theme} />
+                  </Suspense>
+                </div>
+              )}
+            />
+
+            <Route
+              path="massas-clima"
+              element={renderDataSection(
+                <Suspense fallback={<SkeletonSheet />}>
+                  <MassasClimaSection filteredData={filteredData} selectedRegions={selectedRegions} theme={theme} />
+                </Suspense>
+              )}
+            />
+
+            <Route
+              path="analise-ritmica"
+              element={
+                <Suspense fallback={<SkeletonSheet />}>
+                  <AnaliseRitmicaSection
+                    allData={allData}
+                    theme={theme}
+                    onOpenDayInDaily={(dateStr) => {
+                      setDailySelectedDate(dateStr)
+                      navigate(`/dashboard/dia-a-dia${location.search}`)
+                    }}
+                  />
+                </Suspense>
+              }
+            />
+
+            <Route
+              path="dia-a-dia"
+              element={renderDataSection(
+                <Suspense fallback={<SkeletonSheet />}>
+                  <DailySection
+                    filteredData={filteredData}
+                    dailySelectedDate={dailySelectedDate}
+                    setDailySelectedDate={setDailySelectedDate}
+                    dailyPage={dailyPage}
+                    setDailyPage={setDailyPage}
+                  />
+                </Suspense>
+              )}
+            />
+
+            <Route
+              path="auditoria"
+              element={
+                <Suspense fallback={<SkeletonSheet />}>
+                  <AuditPanel allData={allData} filteredData={filteredData} onRefreshData={handleRefresh} role={role} />
+                </Suspense>
+              }
+            />
+
+            <Route
+              path="explorar"
+              element={renderDataSection(
+                <Suspense fallback={<SkeletonSheet />}>
+                  <ExploreSection filteredData={filteredData} theme={theme} onExportCsv={handleExportCSV} />
+                </Suspense>
+              )}
+            />
+
+            <Route
+              path="sobre"
+              element={
+                <Suspense fallback={<SkeletonSheet />}>
+                  <AboutSection theme={theme} />
+                </Suspense>
+              }
+            />
+
+            <Route path="*" element={<Navigate to="/dashboard" replace />} />
+          </Routes>
+          </div>
+        </div>
+      </main>
+      </ExportMetadataProvider>
+
+      {showLoginModal && <Login onClose={() => setShowLoginModal(false)} />}
 
       {showProfileModal && (
         <UserProfile onClose={() => setShowProfileModal(false)} onLoadAnalysis={handleLoadAnalysis} />
       )}
 
       {showSaveAnalysisModal && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 10000,
-          display: 'flex', justifyContent: 'center', alignItems: 'center',
-          backgroundColor: 'rgba(15, 23, 42, 0.5)', backdropFilter: 'blur(12px)', padding: '20px'
-        }}>
-          <div className="glass-card" style={{ padding: '30px', width: '100%', maxWidth: '400px', background: 'rgba(30, 36, 46, 0.85)' }}>
-            <h3 style={{ fontSize: '1.2rem', marginBottom: '16px', color: 'var(--text-primary)' }}>Salvar Análise Atual</h3>
-            <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '20px' }}>
-              Dê um nome para salvar os filtros atuais (Ano, Região, etc) e acessá-los rapidamente pelo seu perfil depois.
-            </p>
-            <form onSubmit={handleSaveAnalysisSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-              <div>
-                <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Título da Análise</label>
-                <input
-                  type="text"
-                  value={saveTitle}
-                  onChange={(e) => setSaveTitle(e.target.value)}
-                  required
-                  className="premium-input"
-                  placeholder="Ex: Seca no NE 2023"
-                  style={{ width: '100%', padding: '10px', marginTop: '4px' }}
-                />
-              </div>
-              <div>
-                <label style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>Descrição Breve (Opcional)</label>
-                <input
-                  type="text"
-                  value={saveDescription}
-                  onChange={(e) => setSaveDescription(e.target.value)}
-                  className="premium-input"
-                  placeholder="Ex: Avaliação de massas secas..."
-                  style={{ width: '100%', padding: '10px', marginTop: '4px' }}
-                />
-              </div>
-              <div style={{ display: 'flex', gap: '10px', marginTop: '16px' }}>
-                <button type="button" onClick={() => setShowSaveAnalysisModal(false)} className="btn-secondary" style={{ flex: 1, padding: '10px' }}>Cancelar</button>
-                <button type="submit" disabled={isSaving} className="btn-primary" style={{ flex: 1, padding: '10px' }}>
-                  {isSaving ? 'Salvando...' : 'Salvar'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <SaveAnalysisModal
+          isSaving={isSaving}
+          errorMsg={saveErrorMsg}
+          onClose={() => setShowSaveAnalysisModal(false)}
+          onSubmit={handleSaveAnalysisSubmit}
+        />
       )}
     </div>
   )

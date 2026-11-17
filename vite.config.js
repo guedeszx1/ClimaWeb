@@ -12,7 +12,7 @@ export default defineConfig({
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return
-          if (id.includes('plotly.js-dist-min') || id.includes('react-plotly.js')) return 'vendor-plotly'
+          if (id.includes('echarts')) return 'vendor-echarts'
           if (id.includes('@kanaries/graphic-walker')) return 'vendor-graphic-walker'
           if (id.includes('recharts')) return 'vendor-recharts'
           if (id.includes('@supabase/supabase-js')) return 'vendor-supabase'

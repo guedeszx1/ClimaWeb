@@ -15,7 +15,7 @@ function App() {
           <Route path="/login" element={<Login />} />
           
           <Route 
-            path="/dashboard" 
+            path="/dashboard/*" 
             element={
               <ProtectedRoute>
                 <ClimaDashboard />
@@ -27,7 +27,7 @@ function App() {
             path="/monitor"
             element={
               <ProtectedRoute allowedRoles={['admin']}>
-                <Suspense fallback={<div style={{ color: 'white', padding: '2rem' }}>Carregando monitor...</div>}>
+                <Suspense fallback={<div style={{ color: 'var(--ink-muted)', padding: '2rem', textAlign: 'center' }}>Carregando monitor...</div>}>
                   <Dashboard />
                 </Suspense>
               </ProtectedRoute>

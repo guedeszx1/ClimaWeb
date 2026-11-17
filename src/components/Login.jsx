@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react'
 import { supabase } from '../supabaseClient'
 import { useAuth } from '../contexts/useAuth'
 import { useNavigate } from 'react-router-dom'
-import { Cloud, Hourglass, Eye, X } from 'lucide-react'
+import { Hourglass, Eye, X } from 'lucide-react'
 
 export default function Login({ onClose }) {
   const [loading, setLoading] = useState(false)
@@ -12,9 +12,19 @@ export default function Login({ onClose }) {
   const [fullName, setFullName] = useState('')
   const [isRegistering, setIsRegistering] = useState(false)
   const [errorMsg, setErrorMsg] = useState('')
+  const [statusMsg, setStatusMsg] = useState('')
   
   const { loginAsGuest, role } = useAuth()
   const navigate = useNavigate()
+
+  useEffect(() => {
+    if (!onClose) return
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  }, [onClose])
 
   useEffect(() => {
     // Se não for modal e tiver role válida, vai pro dashboard
@@ -55,7 +65,7 @@ export default function Login({ onClose }) {
       else if (data && data.user === null) {
         setErrorMsg('Este e-mail já está cadastrado ou houve um bloqueio de segurança.')
       } else {
-        alert('Enviamos um link de confirmação para o seu e-mail. Confirme para acessar.')
+        setStatusMsg('Enviamos um link de confirmação para o seu e-mail. Confirme para acessar.')
         setIsRegistering(false)
         setPassword('')
       }
@@ -96,7 +106,11 @@ export default function Login({ onClose }) {
   }
 
   return (
-    <div style={{ 
+    <div
+      role={onClose ? 'dialog' : undefined}
+      aria-modal={onClose ? 'true' : undefined}
+      aria-label={onClose ? 'Autenticação ClimaWeb' : undefined}
+      style={{ 
       position: 'fixed',
       top: 0,
       left: 0,
@@ -109,24 +123,23 @@ export default function Login({ onClose }) {
       backgroundColor: 'rgba(15, 23, 42, 0.4)',
       backdropFilter: 'blur(12px)',
       WebkitBackdropFilter: 'blur(12px)',
-      color: 'var(--text-primary)', 
-      fontFamily: 'Helvetica Neue, Helvetica, Arial, sans-serif' 
+      color: 'var(--ink)', 
+      fontFamily: 'var(--font-sans)' 
     }}>
-      <div className="glass-card" style={{ 
+      <div className="cw-surface" style={{ 
         position: 'relative',
         display: 'flex', 
         flexDirection: 'column', 
-        padding: '40px', 
+        padding: '36px', 
         width: '100%',
         maxWidth: '400px', 
         alignItems: 'center',
-        background: 'rgba(30, 36, 46, 0.7)',
-        border: '1px solid rgba(255, 255, 255, 0.1)',
-        boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3)'
+        boxShadow: '0 8px 32px rgba(15, 28, 46, 0.14)'
       }}>
         {onClose && (
           <button 
             onClick={onClose}
+            aria-label="Fechar login"
             style={{ 
               position: 'absolute', 
               top: '16px', 
@@ -141,16 +154,30 @@ export default function Login({ onClose }) {
           </button>
         )}
 
-        <h2 style={{ marginBottom: '8px', fontSize: '1.8rem', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
-          <Cloud size={28} /> ClimaWeb
-        </h2>
+        <div style={{ marginBottom: '10px', display: 'flex', justifyContent: 'center' }}>
+          <img
+            src={
+              typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark'
+                ? '/brand/climaweb-horizontal-negativo.svg'
+                : '/brand/climaweb-horizontal.svg'
+            }
+            alt="ClimaWeb"
+            style={{ height: '32px', width: 'auto', display: 'block' }}
+          />
+        </div>
         <p style={{ color: 'var(--text-secondary)', marginBottom: '32px', fontSize: '0.9rem' }}>
           Sistema de Gestão de Massas de Ar
         </p>
 
+        {statusMsg && (
+          <div role="status" aria-live="polite" style={{ width: '100%', padding: '10px 12px', marginBottom: '16px', borderRadius: '6px', background: 'var(--field-fill)', border: '1px solid var(--success)', color: 'var(--success)', fontSize: '0.82rem', textAlign: 'center' }}>
+            {statusMsg}
+          </div>
+        )}
+
         {role === 'pendente' ? (
           <div style={{ textAlign: 'center', width: '100%' }}>
-            <h3 style={{ color: '#f59e0b', marginBottom: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+            <h3 style={{ color: 'var(--warning)', marginBottom: '16px', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
               <Hourglass size={24} /> Conta Pendente
             </h3>
             <p style={{ color: 'var(--text-secondary)', marginBottom: '24px', fontSize: '0.9rem' }}>
@@ -266,9 +293,9 @@ export default function Login({ onClose }) {
             {(!role || role === 'guest') && (
               <>
                 <div style={{ display: 'flex', alignItems: 'center', margin: '24px 0', width: '100%' }}>
-                  <div style={{ flex: 1, height: '1px', backgroundColor: 'rgba(255,255,255,0.1)' }}></div>
-                  <span style={{ padding: '0 10px', color: 'var(--text-secondary)', fontSize: '0.8rem' }}>OU</span>
-                  <div style={{ flex: 1, height: '1px', backgroundColor: 'rgba(255,255,255,0.1)' }}></div>
+                  <div style={{ flex: 1, height: '1px', backgroundColor: 'var(--rule)' }}></div>
+                  <span style={{ padding: '0 10px', color: 'var(--ink-muted)', fontSize: '0.8rem' }}>OU</span>
+                  <div style={{ flex: 1, height: '1px', backgroundColor: 'var(--rule)' }}></div>
                 </div>
 
                 <button 
