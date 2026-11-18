@@ -5,6 +5,7 @@ import GlossaryTerm from './GlossaryTerm'
 import MassBadge from './MassBadge'
 import StationGlyph from './synoptic/StationGlyph'
 import { normalizeMass } from '../constants/glossario'
+import { getDomainLabel, getDomainShortLabel } from '../domain/climaticDomains'
 import { AUDIT_STATUS_OPTIONS, getAuditBucket } from '../constants/climaStatus'
 import { fetchInmetRegiaoDiario } from '../services/inmetService'
 import { fmtInt, fmtNum } from '../utils/format'
@@ -189,7 +190,7 @@ export default function DailySection({
                       style={{ cursor: 'pointer' }}
                     >
                       <td className="tabular-nums" style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>{item.data_exibicao}</td>
-                      <td>{item.regiao}</td>
+                      <td title={getDomainLabel(item.regiao)}>{getDomainShortLabel(item.regiao)}</td>
                       <td><MassBadge mass={normMass} bold /></td>
                       <td>{item.estacao}</td>
                       <td>
@@ -234,7 +235,7 @@ export default function DailySection({
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                     <span className="tabular-nums" style={{ fontWeight: 600, fontSize: '0.875rem' }}>{item.data_exibicao}</span>
-                    <span style={{ fontSize: '0.875rem', color: 'var(--ink-muted)' }}>{item.regiao} · {item.estacao}</span>
+                    <span style={{ fontSize: '0.875rem', color: 'var(--ink-muted)' }}>{getDomainShortLabel(item.regiao)} · {item.estacao}</span>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
                     <MassBadge mass={normMass} bold />
@@ -292,7 +293,7 @@ export default function DailySection({
                         <StationGlyph
                           size={96}
                           showValues={true}
-                          label={item.regiao}
+                          label={getDomainLabel(item.regiao)}
                           date={effectiveDailyDate}
                           mass={item.massa_de_ar_final}
                           windDirDeg={st?.v_dir}
@@ -302,7 +303,7 @@ export default function DailySection({
                           humidityPct={st?.ur_med}
                           precipMm={st?.prec}
                         />
-                        <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--ink)' }}>{item.regiao}</span>
+                        <span title={getDomainLabel(item.regiao)} style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--ink)', textAlign: 'center' }}>{getDomainShortLabel(item.regiao)}</span>
                       </div>
                     )
                   })}
@@ -360,7 +361,7 @@ export default function DailySection({
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.875rem', alignItems: 'center' }}>
-                    <strong>{item.regiao}</strong>
+                    <strong>{getDomainLabel(item.regiao)}</strong>
                     <MassBadge mass={normMass} bold />
                   </div>
                   <div style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)' }}>

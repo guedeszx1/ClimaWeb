@@ -4,6 +4,7 @@ export default function FilterChips({
   selected = [],
   onToggle,
   getChipColors,
+  formatOptionLabel,
   maxHeight
 }) {
   return (
@@ -59,7 +60,7 @@ export default function FilterChips({
                   }}
                 />
               )}
-              <span>{opt}</span>
+              <span>{formatOptionLabel ? formatOptionLabel(opt) : opt}</span>
             </button>
           )
         })}

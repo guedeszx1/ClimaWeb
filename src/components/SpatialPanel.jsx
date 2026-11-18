@@ -5,6 +5,7 @@ import BrazilMap from './BrazilMap'
 import FigureFrame from './FigureFrame'
 import GlossaryTerm from './GlossaryTerm'
 import { GLOSSARIO, normalizeMass } from '../constants/glossario'
+import { getDomainLabel, getDomainShortLabel, MENDONCA_CITATION, MENDONCA_DATA_NOTE } from '../domain/climaticDomains'
 import { getMassHex, getPlotTheme } from '../constants/themeTokens'
 import { fetchInmetRegiaoDiario } from '../services/inmetService'
 import { fmtInt, fmtNum, fmtPct } from '../utils/format'
@@ -121,7 +122,7 @@ export default function SpatialPanel({ filteredData = [], theme = 'light' }) {
   }, [filteredData, inmetRecords, spatialRegionMap])
 
   const shareOption = useMemo(() => {
-    const regions = regionShares.map((r) => `${r.reg} (n=${fmtInt(r.total)})`)
+    const regions = regionShares.map((r) => `${getDomainShortLabel(r.reg)} (n=${fmtInt(r.total)})`)
     const activeMassKeys = Object.keys(GLOSSARIO).filter((mass) =>
       regionShares.some((r) => (r.counts[mass] || 0) > 0)
     )
@@ -236,7 +237,7 @@ export default function SpatialPanel({ filteredData = [], theme = 'light' }) {
   const shareCsvRows = useMemo(
     () =>
       regionShares.map((r) => {
-        const row = { regiao: r.region, total_registros: r.total }
+        const row = { regiao: r.reg, macrotipo: getDomainLabel(r.reg), total_registros: r.total }
         Object.keys(GLOSSARIO).forEach((m) => {
           row[`pct_${m}`] = Number((r.pctByMass[m] || 0).toFixed(2))
         })
@@ -248,6 +249,7 @@ export default function SpatialPanel({ filteredData = [], theme = 'light' }) {
   const shareCsvHeaders = useMemo(
     () => [
       { key: 'regiao', label: 'regiao' },
+      { key: 'macrotipo', label: 'macrotipo' },
       { key: 'total_registros', label: 'total_registros_regiao_dia' },
       ...Object.keys(GLOSSARIO).map((m) => ({ key: `pct_${m}`, label: `${m}_pct` }))
     ],
@@ -266,7 +268,7 @@ export default function SpatialPanel({ filteredData = [], theme = 'light' }) {
   return (
     <div className="cw-stack-lg">
       <FigureFrame
-        title="Qual massa de ar predomina e como se reparte a atuação em cada macrorregião?"
+        title="Qual massa de ar predomina e como se reparte a atuação em cada domínio climático?"
         exportSpec={{
           description: 'predominancia_regional',
           onPng: () => mapRef.current?.exportPng(),
@@ -285,8 +287,8 @@ export default function SpatialPanel({ filteredData = [], theme = 'light' }) {
             )}
           </>
         }
-        howToRead="À esquerda, cada região é colorida pela massa mais frequente no recorte, com um glifo sinótico resumindo vento, temperatura, pressão, umidade e precipitação médios (passe o cursor ou toque para decodificar). À direita, as barras somam 100% em cada região."
-        method="Agregação por macrorregião e massa_de_ar_final (ausentes em Não Informada). Barbelas seguem a convenção OMM para o Hemisfério Sul (penas à esquerda do eixo olhando a jusante do vento)."
+        howToRead="À esquerda, cada domínio climático é colorido pela massa mais frequente no recorte, com um glifo sinótico resumindo vento, temperatura, pressão, umidade e precipitação médios (passe o cursor ou toque para decodificar). À direita, as barras somam 100% em cada domínio."
+        method={`Agregação por domínio climático (mapeamento 1:1 com massa_de_ar_final; ausentes em Não Informada). Classificação climática: ${MENDONCA_CITATION} ${MENDONCA_DATA_NOTE} Barbelas seguem a convenção OMM para o Hemisfério Sul.`}
       >
         <div className="responsive-grid-two-cols" style={{ alignItems: 'start' }}>
           <BrazilMap

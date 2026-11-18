@@ -21,6 +21,26 @@ const escapeXml = (str) =>
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
 
+const ABNT_MONTHS = ['jan.', 'fev.', 'mar.', 'abr.', 'maio', 'jun.', 'jul.', 'ago.', 'set.', 'out.', 'nov.', 'dez.']
+
+export function buildAbntCitation({ station, startDate, endDate }) {
+  const now = new Date()
+  const day = now.getDate()
+  const month = ABNT_MONTHS[now.getMonth()] || ''
+  const year = now.getFullYear()
+  const accessDate = `${day} ${month} ${year}`
+
+  const nome = station?.nome || station?.cod || 'Estação INMET'
+  const cod = station?.cod || '—'
+  const uf = station?.uf || '—'
+  const period = startDate && endDate ? `${formatDateBr(startDate)} a ${formatDateBr(endDate)}` : 'período selecionado'
+  const href = typeof window !== 'undefined' ? window.location?.href || '' : ''
+  const isPublicUrl = /^https?:\/\/(?!localhost\b|127\.0\.0\.1\b)/i.test(href)
+  const urlPart = isPublicUrl ? ` Disponível em: ${href}.` : ''
+
+  return `CLIMAWEB (LCGEA/UnB); INSTITUTO NACIONAL DE METEOROLOGIA (INMET). Análise rítmica da estação automática ${nome} (${cod}/${uf}), período de ${period}. Brasília: UnB/LCGEA, ${year}.${urlPart} Acesso em: ${accessDate}.`
+}
+
 function decodeSvgDataUrl(svgDataUrl) {
   const commaIdx = svgDataUrl.indexOf(',')
   const encoded = commaIdx >= 0 ? svgDataUrl.slice(commaIdx + 1) : svgDataUrl
@@ -94,8 +114,11 @@ export function exportRitmicaCsv({
     { key: 'n_dias_total', label: 'n_dias_total' },
     { key: 'n_dias_validos', label: 'n_dias_validos' },
     { key: 'fonte', label: 'fonte' },
-    { key: 'nota_dia_utc', label: 'nota_dia_utc' }
+    { key: 'nota_dia_utc', label: 'nota_dia_utc' },
+    { key: 'citacao_abnt', label: 'citacao_abnt' }
   )
+
+  const citationMain = buildAbntCitation({ station, startDate, endDate })
 
   const mapRows = (list, st, serieTag) => {
     const validCount = list.filter((d) => d.n_h !== null && d.n_h > 0).length
@@ -112,7 +135,8 @@ export function exportRitmicaCsv({
       n_dias_total: list.length,
       n_dias_validos: validCount,
       fonte: 'INMET (estação automática); Massas: ClimaWeb/LCGEA-UnB',
-      nota_dia_utc: 'Dia UTC (00:00–23:59); radiação global substitui nebulosidade'
+      nota_dia_utc: 'Dia UTC (00:00–23:59); radiação global substitui nebulosidade',
+      citacao_abnt: citationMain
     }))
   }
 
@@ -274,8 +298,9 @@ function buildMasterA3Svg({
   <text x="1428" y="${footerY + 84}" text-anchor="middle" font-family="${FONT_SANS}" font-size="11.5" fill="#4A5A6C">${escapeXml(stationMetaLine)}</text>
   <text x="1428" y="${footerY + 108}" text-anchor="middle" font-family="${FONT_SANS}" font-size="13" font-weight="600" fill="#0F1C2E">${escapeXml(periodText)} · n = ${fmtInt(totalDays)} dias (${fmtInt(validDays)} válidos)</text>
   <text x="1428" y="${footerY + 130}" text-anchor="middle" font-family="${FONT_SANS}" font-size="11" fill="#4A5A6C">${escapeXml(filterSummary.slice(0, 74))}</text>
-  <text x="1428" y="${footerY + 162}" text-anchor="middle" font-family="${FONT_SANS}" font-size="12" font-weight="600" fill="#0F1C2E">Dados: INMET · Massas: ClimaWeb / LCGEA-UnB</text>
-  <text x="1428" y="${footerY + 188}" text-anchor="middle" font-family="${FONT_SANS}" font-size="11" fill="#4A5A6C">ClimaWeb · UnB / LCGEA · Gerado em ${escapeXml(generatedDate)}</text>
+  <text x="1428" y="${footerY + 158}" text-anchor="middle" font-family="${FONT_SANS}" font-size="11.5" font-weight="600" fill="#0F1C2E">Dados: INMET · Massas: ClimaWeb / LCGEA-UnB</text>
+  <text x="1428" y="${footerY + 180}" text-anchor="middle" font-family="${FONT_SANS}" font-size="10" fill="#4A5A6C">ABNT NBR 6023: INMET; LCGEA/UnB. ClimaWeb (${escapeXml(stationCode)}/${escapeXml(stationUf)}). Acesso em ${escapeXml(generatedDate)}.</text>
+  <text x="1428" y="${footerY + 200}" text-anchor="middle" font-family="${FONT_SANS}" font-size="10.5" fill="#4A5A6C">ClimaWeb · UnB / LCGEA · Gerado em ${escapeXml(generatedDate)}</text>
 </svg>`
 }
 

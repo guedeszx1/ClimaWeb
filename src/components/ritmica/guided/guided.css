@@ -1,0 +1,102 @@
+.ritmica-guided-panel {
+  background: var(--field-fill);
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius-panel);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ritmica-guided-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ritmica-guided-step-btn {
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--rule-strong);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.ritmica-guided-step-btn[aria-current="step"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+.ritmica-guided-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--rule);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 0.875rem;
+  text-align: left;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.ritmica-guided-option:hover {
+  background: var(--field-fill);
+}
+
+.ritmica-guided-option.is-correct {
+  border-color: var(--success);
+}
+
+.ritmica-guided-option.is-wrong {
+  border-color: var(--warm);
+}
+
+.ritmica-episodes-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+
+.ritmica-episode-btn {
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  border: 1px solid var(--rule-strong);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: var(--transition);
+}
+
+.ritmica-episode-btn:hover {
+  background: var(--field-fill);
+}
+
+.ritmica-episode-btn[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+@media (max-width: 640px) {
+  .ritmica-guided-step-btn,
+  .ritmica-guided-option,
+  .ritmica-episode-btn {
+    min-height: 44px;
+  }
+}

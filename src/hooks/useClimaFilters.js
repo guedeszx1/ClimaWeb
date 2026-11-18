@@ -1,109 +1,78 @@
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { GLOSSARIO, normalizeMass } from '../constants/glossario'
-import { getAuditBucket } from '../constants/climaStatus'
+import {
+  applyExclusiveRules,
+  computePeriodMinMax,
+  enrichRecord,
+  filterRecords,
+  parseFiltersFromSearchParams,
+  serializeFiltersToSearchParams
+} from '../domain/filters'
+import { getDefault24MonthCutoff } from '../services/climaService'
 
-const parseCsvParam = (val) => (val ? val.split(',').map((s) => s.trim()).filter(Boolean) : [])
+const BASE_AVAILABLE_YEARS = [2021, 2022, 2023, 2024, 2025]
 
 export function useClimaFilters(allData = []) {
   const [searchParams, setSearchParams] = useSearchParams()
+  const [exclusiveNotice, setExclusiveNotice] = useState('')
 
-  const selectedYears = useMemo(
-    () => parseCsvParam(searchParams.get('anos')).map(Number).filter((n) => !Number.isNaN(n)),
-    [searchParams]
+  const filterState = useMemo(() => parseFiltersFromSearchParams(searchParams), [searchParams])
+  const {
+    years: selectedYears,
+    regions: selectedRegions,
+    seasons: selectedSeasons,
+    metSeasons: selectedMetSeasons,
+    recurringMonths: selectedRecurringMonths,
+    masses: selectedMasses,
+    auditStatuses: selectedAuditStatuses,
+    onlyDivergent,
+    textSearch,
+    startDate,
+    endDate
+  } = filterState
+
+  const applyFilterChange = useCallback(
+    (key, value) => {
+      setSearchParams(
+        (prev) => {
+          const current = parseFiltersFromSearchParams(prev)
+          const { nextState, clearedNotice } = applyExclusiveRules(current, key, value)
+          if (clearedNotice) {
+            setExclusiveNotice(clearedNotice)
+          }
+          return serializeFiltersToSearchParams(nextState, prev)
+        },
+        { replace: true }
+      )
+    },
+    [setSearchParams]
   )
-  const selectedRegions = useMemo(() => parseCsvParam(searchParams.get('regioes')), [searchParams])
-  const selectedSeasons = useMemo(() => parseCsvParam(searchParams.get('estacoes')), [searchParams])
-  const selectedMasses = useMemo(() => parseCsvParam(searchParams.get('massas')), [searchParams])
-  const selectedAuditStatuses = useMemo(() => parseCsvParam(searchParams.get('status')), [searchParams])
-  const onlyDivergent = searchParams.get('divergiu') === '1'
-  const textSearch = searchParams.get('q') || ''
-  const startDate = searchParams.get('inicio') || ''
-  const endDate = searchParams.get('fim') || ''
 
-  const updateParams = useCallback((mutator) => {
-    setSearchParams((prev) => {
-      const next = new URLSearchParams(prev)
-      mutator(next)
-      return next
-    }, { replace: true })
-  }, [setSearchParams])
-
-  const setListParam = useCallback((key, list) => {
-    updateParams((next) => {
-      if (list && list.length > 0) next.set(key, list.join(','))
-      else next.delete(key)
-    })
-  }, [updateParams])
-
-  const setSelectedYears = useCallback((years) => {
-    updateParams((next) => {
-      if (years && years.length > 0) {
-        next.set('anos', years.join(','))
-        // Conflict prevention: choosing specific years clears custom date range
-        next.delete('inicio')
-        next.delete('fim')
-      } else {
-        next.delete('anos')
-      }
-    })
-  }, [updateParams])
-
-  const setSelectedRegions = useCallback((v) => setListParam('regioes', v), [setListParam])
-  const setSelectedSeasons = useCallback((v) => setListParam('estacoes', v), [setListParam])
-  const setSelectedMasses = useCallback((v) => setListParam('massas', v), [setListParam])
-  const setSelectedAuditStatuses = useCallback((v) => setListParam('status', v), [setListParam])
-
-  const setOnlyDivergent = useCallback((flag) => {
-    updateParams((next) => {
-      if (flag) next.set('divergiu', '1')
-      else next.delete('divergiu')
-    })
-  }, [updateParams])
-
-  const setTextSearch = useCallback((q) => {
-    updateParams((next) => {
-      if (q) next.set('q', q)
-      else next.delete('q')
-    })
-  }, [updateParams])
-
-  const setStartDate = useCallback((val) => {
-    updateParams((next) => {
-      if (val) {
-        next.set('inicio', val)
-        next.delete('anos')
-      } else {
-        next.delete('inicio')
-      }
-    })
-  }, [updateParams])
-
-  const setEndDate = useCallback((val) => {
-    updateParams((next) => {
-      if (val) {
-        next.set('fim', val)
-        next.delete('anos')
-      } else {
-        next.delete('fim')
-      }
-    })
-  }, [updateParams])
+  const setSelectedYears = useCallback((v) => applyFilterChange('years', v), [applyFilterChange])
+  const setSelectedRegions = useCallback((v) => applyFilterChange('regions', v), [applyFilterChange])
+  const setSelectedSeasons = useCallback((v) => applyFilterChange('seasons', v), [applyFilterChange])
+  const setSelectedMetSeasons = useCallback((v) => applyFilterChange('metSeasons', v), [applyFilterChange])
+  const setSelectedRecurringMonths = useCallback((v) => applyFilterChange('recurringMonths', v), [applyFilterChange])
+  const setSelectedMasses = useCallback((v) => applyFilterChange('masses', v), [applyFilterChange])
+  const setSelectedAuditStatuses = useCallback((v) => applyFilterChange('auditStatuses', v), [applyFilterChange])
+  const setOnlyDivergent = useCallback((v) => applyFilterChange('onlyDivergent', Boolean(v)), [applyFilterChange])
+  const setTextSearch = useCallback((v) => applyFilterChange('textSearch', v), [applyFilterChange])
+  const setStartDate = useCallback((v) => applyFilterChange('startDate', v), [applyFilterChange])
+  const setEndDate = useCallback((v) => applyFilterChange('endDate', v), [applyFilterChange])
 
   const filterOptions = useMemo(() => {
-    const years = new Set()
+    const years = new Set(BASE_AVAILABLE_YEARS)
     const regions = new Set()
     const seasons = new Set()
     const masses = new Set()
 
-    allData.forEach((item) => {
-      if (item.data_exibicao) {
-        const y = new Date(item.data_exibicao).getUTCFullYear()
-        if (y && !Number.isNaN(y)) years.add(y)
-      }
+    allData.forEach((raw) => {
+      const item = raw._enriched ? raw : enrichRecord(raw)
+      if (item._year) years.add(item._year)
       if (item.regiao) regions.add(item.regiao)
       if (item.estacao) seasons.add(item.estacao)
-      masses.add(normalizeMass(item.massa_de_ar_final))
+      masses.add(item._normFinal || normalizeMass(item.massa_de_ar_final))
     })
 
     const orderedMasses = Object.keys(GLOSSARIO).filter((m) => masses.has(m))
@@ -118,55 +87,19 @@ export function useClimaFilters(allData = []) {
 
   const dateRangeInvalid = Boolean(startDate && endDate && startDate > endDate)
 
-  const filteredData = useMemo(() => {
-    if (dateRangeInvalid) return []
-    const q = textSearch.trim().toLowerCase()
+  const cutoff24m = useMemo(() => getDefault24MonthCutoff(), [])
+  const cutoffYear = Number(cutoff24m.slice(0, 4))
 
-    return allData.filter((item) => {
-      if (startDate && item.data_exibicao < startDate) return false
-      if (endDate && item.data_exibicao > endDate) return false
+  const needsOlderData = useMemo(() => {
+    if (selectedYears.some((y) => y < cutoffYear)) return true
+    if (startDate && startDate < cutoff24m) return true
+    return false
+  }, [selectedYears, startDate, cutoff24m, cutoffYear])
 
-      if (selectedYears.length > 0) {
-        const itemYear = new Date(item.data_exibicao).getUTCFullYear()
-        if (!selectedYears.includes(itemYear)) return false
-      }
-
-      if (selectedRegions.length > 0 && !selectedRegions.includes(item.regiao)) return false
-      if (selectedSeasons.length > 0 && !selectedSeasons.includes(item.estacao)) return false
-
-      const normFinal = normalizeMass(item.massa_de_ar_final)
-      if (selectedMasses.length > 0 && !selectedMasses.includes(normFinal)) return false
-
-      if (selectedAuditStatuses.length > 0) {
-        const bucket = getAuditBucket(item.status_informacao)
-        if (!selectedAuditStatuses.includes(bucket)) return false
-      }
-
-      if (onlyDivergent) {
-        const normIa = normalizeMass(item.massa_de_ar_ia)
-        if (normIa === normFinal) return false
-      }
-
-      if (q) {
-        const hay = `${item.descricao || ''} ${item.regiao || ''} ${normFinal} ${item.data_exibicao || ''}`.toLowerCase()
-        if (!hay.includes(q)) return false
-      }
-
-      return true
-    })
-  }, [
-    allData,
-    startDate,
-    endDate,
-    dateRangeInvalid,
-    selectedYears,
-    selectedRegions,
-    selectedSeasons,
-    selectedMasses,
-    selectedAuditStatuses,
-    onlyDivergent,
-    textSearch
-  ])
+  const filteredData = useMemo(
+    () => filterRecords(allData, filterState),
+    [allData, filterState]
+  )
 
   const handleToggleFilter = useCallback((item, selectedList, setter) => {
     if (selectedList.includes(item)) {
@@ -177,38 +110,43 @@ export function useClimaFilters(allData = []) {
   }, [])
 
   const handleResetFilters = useCallback(() => {
-    setSearchParams(new URLSearchParams(), { replace: true })
-  }, [setSearchParams])
+    setExclusiveNotice('')
+    setSearchParams(serializeFiltersToSearchParams({}, searchParams), { replace: true })
+  }, [searchParams, setSearchParams])
 
-  const handleLoadAnalysis = useCallback((filters) => {
-    if (!filters) return
-    updateParams((next) => {
-      ['anos', 'inicio', 'fim', 'regioes', 'estacoes', 'massas', 'status', 'divergiu', 'q'].forEach((k) => next.delete(k))
-      if (filters.years?.length) next.set('anos', filters.years.join(','))
-      else {
-        if (filters.startDate) next.set('inicio', filters.startDate)
-        if (filters.endDate) next.set('fim', filters.endDate)
+  const handleLoadAnalysis = useCallback(
+    (filters) => {
+      if (!filters) return
+      setExclusiveNotice('')
+      const nextState = {
+        years: filters.years || [],
+        startDate: filters.years?.length ? '' : (filters.startDate || ''),
+        endDate: filters.years?.length ? '' : (filters.endDate || ''),
+        regions: filters.regions || [],
+        seasons: filters.seasons || [],
+        metSeasons: filters.metSeasons || [],
+        recurringMonths: filters.recurringMonths || [],
+        masses: filters.masses || [],
+        auditStatuses: filters.auditStatuses || [],
+        onlyDivergent: Boolean(filters.onlyDivergent),
+        textSearch: filters.textSearch || ''
       }
-      if (filters.regions?.length) next.set('regioes', filters.regions.join(','))
-      if (filters.seasons?.length) next.set('estacoes', filters.seasons.join(','))
-      if (filters.masses?.length) next.set('massas', filters.masses.join(','))
-      if (filters.auditStatuses?.length) next.set('status', filters.auditStatuses.join(','))
-      if (filters.onlyDivergent) next.set('divergiu', '1')
-      if (filters.textSearch) next.set('q', filters.textSearch)
-    })
-  }, [updateParams])
+      setSearchParams(serializeFiltersToSearchParams(nextState, searchParams), { replace: true })
+    },
+    [searchParams, setSearchParams]
+  )
 
-  const periodSummary = useMemo(() => {
-    if (!filteredData.length) return 'sem registros'
-    const dates = filteredData.map((d) => d.data_exibicao).filter(Boolean).sort()
-    if (!dates.length) return 'sem datas'
-    return `${dates[0]} a ${dates[dates.length - 1]}`
-  }, [filteredData])
+  const periodSummary = useMemo(
+    () => computePeriodMinMax(filteredData).summary,
+    [filteredData]
+  )
 
   return {
     selectedYears, setSelectedYears,
     selectedRegions, setSelectedRegions,
     selectedSeasons, setSelectedSeasons,
+    selectedMetSeasons, setSelectedMetSeasons,
+    selectedRecurringMonths, setSelectedRecurringMonths,
     selectedMasses, setSelectedMasses,
     selectedAuditStatuses, setSelectedAuditStatuses,
     onlyDivergent, setOnlyDivergent,
@@ -216,6 +154,9 @@ export function useClimaFilters(allData = []) {
     startDate, setStartDate,
     endDate, setEndDate,
     dateRangeInvalid,
+    needsOlderData,
+    exclusiveNotice,
+    clearExclusiveNotice: () => setExclusiveNotice(''),
     filterOptions,
     filteredData,
     periodSummary,

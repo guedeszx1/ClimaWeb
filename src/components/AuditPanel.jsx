@@ -2,6 +2,7 @@ import { useState, useMemo, useEffect } from 'react'
 import { supabase } from '../supabaseClient'
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LabelList, ErrorBar } from 'recharts'
 import { GLOSSARIO, normalizeMass } from '../constants/glossario'
+import { getDomainLabel, getDomainShortLabel } from '../domain/climaticDomains'
 import { wilsonCI } from '../utils/stats'
 import { fmtInt, fmtNum, fmtPct } from '../utils/format'
 import FigureFrame from './FigureFrame'
@@ -42,12 +43,11 @@ export default function AuditPanel({ allData = [], filteredData, onRefreshData, 
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [fullscreenImage])
 
-  // 1. Get list of unique dates for the dropdown (respects active filters when available, falls back to full base for validation)
+  // 1. Get list of unique dates for the dropdown (strictly respects active filters)
   const uniqueDates = useMemo(() => {
-    const source = scopedData.length > 0 ? scopedData : allData
-    const dates = [...new Set(source.map(item => item.data_exibicao))].filter(Boolean)
+    const dates = [...new Set(scopedData.map(item => item.data_exibicao))].filter(Boolean)
     return dates.sort((a, b) => b.localeCompare(a)) // Descending
-  }, [scopedData, allData])
+  }, [scopedData])
 
   const effectiveDate = selectedDate || uniqueDates[0] || ''
 
@@ -181,7 +181,8 @@ export default function AuditPanel({ allData = [], filteredData, onRefreshData, 
         const acc = Number(ci.p.toFixed(1))
         return {
           name: reg,
-          label: `${reg} (n=${stat.total}${stat.total < 30 ? '*' : ''})`,
+          macrotipo: getDomainLabel(reg),
+          label: `${getDomainShortLabel(reg)} (n=${stat.total}${stat.total < 30 ? '*' : ''})`,
           Acurácia: acc,
           ciError: [Number((acc - ci.low).toFixed(1)), Number((ci.high - acc).toFixed(1))],
           ciLow: ci.low,
@@ -223,7 +224,7 @@ export default function AuditPanel({ allData = [], filteredData, onRefreshData, 
 
     const finalMass = iaCorrect === 'Sim' ? (currentRecord?.massa_de_ar_ia || 'Não Informada') : trueMass
     const statusVal = iaCorrect === 'Sim' ? STATUS_VALIDADO_ACERTO : STATUS_CORRIGIDO_ERRO
-    const now = new Date().toISOString().replace('T', ' ').substring(0, 19)
+    const now = new Date().toISOString()
 
     try {
       const { data, error } = await supabase
@@ -353,7 +354,13 @@ export default function AuditPanel({ allData = [], filteredData, onRefreshData, 
                 className="premium-input"
                 min={uniqueDates.length > 0 ? uniqueDates[uniqueDates.length - 1] : undefined}
                 max={uniqueDates.length > 0 ? uniqueDates[0] : undefined}
+                disabled={uniqueDates.length === 0}
               />
+              {uniqueDates.length === 0 && (
+                <p role="status" style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)', margin: '4px 0 0' }}>
+                  Nenhum registro com os filtros atuais.
+                </p>
+              )}
             </div>
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
@@ -366,7 +373,7 @@ export default function AuditPanel({ allData = [], filteredData, onRefreshData, 
                 disabled={!regionsForDate.length}
               >
                 {regionsForDate.map(r => (
-                  <option key={r} value={r}>{r}</option>
+                  <option key={r} value={r}>{getDomainLabel(r)}</option>
                 ))}
               </select>
             </div>
@@ -572,7 +579,8 @@ export default function AuditPanel({ allData = [], filteredData, onRefreshData, 
                   n: statistics.total,
                   massesPresent: Object.keys(GLOSSARIO),
                   csvHeaders: [
-                    { key: 'region', label: 'regiao' },
+                    { key: 'name', label: 'regiao' },
+                    { key: 'macrotipo', label: 'macrotipo' },
                     { key: 'Total', label: 'n_auditados' },
                     { key: 'Acurácia', label: 'acuracia_pct', format: (v) => Number(Number(v).toFixed(2)) },
                     { key: 'ciLow', label: 'ic95_inf_pct', format: (v) => Number(Number(v).toFixed(2)) },
@@ -705,7 +713,7 @@ export default function AuditPanel({ allData = [], filteredData, onRefreshData, 
                 <thead>
                   <tr>
                     <th>Data</th>
-                    <th>Região</th>
+                    <th>Domínio climático</th>
                     <th>Massa IA</th>
                     <th>Massa Real</th>
                     <th>Resultado</th>
@@ -718,7 +726,7 @@ export default function AuditPanel({ allData = [], filteredData, onRefreshData, 
                     return (
                       <tr key={`${row.data_exibicao}-${row.regiao}`}>
                         <td style={{ fontWeight: '600' }}>{row.data_exibicao}</td>
-                        <td>{row.regiao}</td>
+                        <td title={getDomainLabel(row.regiao)}>{getDomainShortLabel(row.regiao)}</td>
                         <td><MassBadge mass={row.massa_de_ar_ia} /></td>
                         <td><MassBadge mass={row.massa_de_ar_final} bold /></td>
                         <td>

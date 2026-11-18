@@ -10,7 +10,8 @@ export default function RitmicaChart({
   enabledPanels = {},
   theme = 'light',
   onSelectDay,
-  stationLabel = 'estação INMET'
+  stationLabel = 'estação INMET',
+  highlightedPanels = []
 }) {
   const [isMobile, setIsMobile] = useState(getInitialIsMobile)
   const seriesRef = useRef(series)
@@ -39,9 +40,10 @@ export default function RitmicaChart({
         enabledPanels,
         theme,
         isMobile,
-        includeDataZoom: true
+        includeDataZoom: true,
+        highlightedPanels
       }),
-    [series, enabledPanels, theme, isMobile]
+    [series, enabledPanels, theme, isMobile, highlightedPanels]
   )
 
   const handleChartReady = useCallback((chart) => {

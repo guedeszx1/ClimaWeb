@@ -14,6 +14,12 @@ status: minuta
 
 Os registros meteorológicos e as cartas sinóticas vêm de fontes públicas (INMET e as cartas sinóticas oficiais). Esses dados seguem as condições de cada fonte. Cite a fonte ao reutilizar.
 
+## Referência da classificação climática
+
+Os domínios climáticos exibidos na interface seguem a classificação de **MENDONÇA, F.; DANNI-OLIVEIRA, I. M. _Climatologia: noções básicas e climas do Brasil_. São Paulo: Oficina de Textos, 2007, Fig. 6.6, p. 151**. Os contornos vetoriais são uma vetorização aproximada realizada pelo projeto ClimaWeb/LCGEA; os registros históricos (2021–2025) foram classificados na divisão regional anterior e aguardam reclassificação.
+
+Os arquivos `public/mapa_brasil_mendonca.json` e `public/mapa_brasil_mendonca_macrotipos.json` são obra derivada da Fig. 6.6 e **não estão cobertos pela licença CC BY 4.0** do projeto. São tratados como dado de terceiros: os direitos sobre a classificação e a figura pertencem aos autores e à editora Oficina de Textos. O uso aqui é acadêmico e não comercial, com citação da fonte. Quem reutilizar esses contornos deve citar a obra original e pedir autorização à editora Oficina de Textos. A permissão formal da editora para a publicação destes contornos está **a confirmar pelo responsável do projeto**.
+
 ## Dependências de execução (painel)
 
 A tabela lista as dependências declaradas em `ClimaWeb_Admin/package.json` (seção `dependencies`), com a licença lida do campo `license` do pacote instalado. A verificação foi feita em 2026-11-17.

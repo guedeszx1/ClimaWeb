@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useState } from 'react'
 import { MapPin, Search } from 'lucide-react'
 import StationGlyph from '../synoptic/StationGlyph'
+import GeoMap from '../map/GeoMap'
+import { findFeatureAtPoint, getDomainLabel, getDomainShortLabel, resolveRegionKeyFromProps } from '../../domain/climaticDomains'
 import { fmtInt, fmtNum } from '../../utils/format'
 
 let cachedGeo = null
+let cachedSubtypesGeo = null
 let inflightGeo = null
+let inflightSubtypes = null
 
 function loadBrazilGeo() {
   if (cachedGeo) return Promise.resolve(cachedGeo)
   if (inflightGeo) return inflightGeo
-  inflightGeo = fetch('/mapa_brasil_regioes.json')
+  inflightGeo = fetch('/mapa_brasil_mendonca_macrotipos.json')
+    .then((res) => (res.ok ? res : fetch('/mapa_brasil_regioes.json')))
     .then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       return res.json()
@@ -24,6 +29,22 @@ function loadBrazilGeo() {
   return inflightGeo
 }
 
+function loadSubtypesGeo() {
+  if (cachedSubtypesGeo) return Promise.resolve(cachedSubtypesGeo)
+  if (inflightSubtypes) return inflightSubtypes
+  inflightSubtypes = fetch('/mapa_brasil_mendonca.json')
+    .then((res) => (res.ok ? res.json() : null))
+    .then((data) => {
+      cachedSubtypesGeo = data
+      return data
+    })
+    .catch(() => null)
+    .finally(() => {
+      inflightSubtypes = null
+    })
+  return inflightSubtypes
+}
+
 const REGIONS = ['Todas', 'Norte', 'Nordeste', 'Centro', 'Litoral', 'Sul']
 
 export default function StationPicker({
@@ -36,101 +57,79 @@ export default function StationPicker({
   const [search, setSearch] = useState('')
   const [regionFilter, setRegionFilter] = useState('Todas')
   const [geoData, setGeoData] = useState(cachedGeo)
-  const [hoverStation, setHoverStation] = useState(null)
+  const [subtypesGeo, setSubtypesGeo] = useState(cachedSubtypesGeo)
 
   useEffect(() => {
-    if (geoData) return
     let cancelled = false
-    loadBrazilGeo()
-      .then((data) => {
-        if (!cancelled) setGeoData(data)
+    if (!geoData) {
+      loadBrazilGeo()
+        .then((data) => {
+          if (!cancelled) setGeoData(data)
+        })
+        .catch(() => {
+          // mini-map degrades gracefully to list-only if GeoJSON fails
+        })
+    }
+    if (!subtypesGeo) {
+      loadSubtypesGeo().then((data) => {
+        if (!cancelled && data) setSubtypesGeo(data)
       })
-      .catch(() => {
-        // mini-map degrades gracefully to list-only if GeoJSON fails
-      })
+    }
     return () => {
       cancelled = true
     }
-  }, [geoData])
+  }, [geoData, subtypesGeo])
+
+  const enrichedStations = useMemo(() => {
+    if (!subtypesGeo) return stations
+    return stations.map((st) => {
+      if (typeof st.lon !== 'number' || typeof st.lat !== 'number') {
+        return { ...st, subtipo: null, subtipoDesc: '', macrotipo: null, outsidePolygons: true }
+      }
+      const feat = findFeatureAtPoint(st.lon, st.lat, subtypesGeo)
+      if (!feat?.properties) {
+        return { ...st, subtipo: null, subtipoDesc: '', macrotipo: null, outsidePolygons: true }
+      }
+      return {
+        ...st,
+        subtipo: feat.properties.subtipo || null,
+        subtipoDesc: feat.properties.descricao || '',
+        macrotipo: resolveRegionKeyFromProps(feat.properties) || null,
+        outsidePolygons: false
+      }
+    })
+  }, [stations, subtypesGeo])
 
   const filteredStations = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return stations.filter((st) => {
-      if (regionFilter !== 'Todas' && st.regiao !== regionFilter) return false
+    return enrichedStations.filter((st) => {
+      if (regionFilter !== 'Todas' && (st.macrotipo || st.regiao) !== regionFilter) return false
       if (!q) return true
       return (
         st.cod.toLowerCase().includes(q) ||
         st.nome.toLowerCase().includes(q) ||
-        st.uf.toLowerCase().includes(q)
+        st.uf.toLowerCase().includes(q) ||
+        (st.subtipo && st.subtipo.toLowerCase().includes(q))
       )
     })
-  }, [stations, search, regionFilter])
+  }, [enrichedStations, search, regionFilter])
 
-  const mapProjection = useMemo(() => {
-    if (!geoData?.features) return null
-    let minLng = Infinity
-    let maxLng = -Infinity
-    let minLat = Infinity
-    let maxLat = -Infinity
-
-    const scanRing = (ring) => {
-      ring.forEach(([lng, lat]) => {
-        if (lng < minLng) minLng = lng
-        if (lng > maxLng) maxLng = lng
-        if (lat < minLat) minLat = lat
-        if (lat > maxLat) maxLat = lat
-      })
+  const mapStations = useMemo(() => {
+    const map = new Map(filteredStations.map((st) => [st.cod, st]))
+    if (selectedCod && !map.has(selectedCod)) {
+      const sel = enrichedStations.find((st) => st.cod === selectedCod)
+      if (sel) map.set(sel.cod, sel)
     }
-
-    geoData.features.forEach((f) => {
-      const g = f.geometry
-      if (!g) return
-      if (g.type === 'Polygon') g.coordinates.forEach(scanRing)
-      else if (g.type === 'MultiPolygon') g.coordinates.forEach((p) => p.forEach(scanRing))
-    })
-
-    const width = 500
-    const height = 500
-    const lngDiff = maxLng - minLng || 1
-    const latDiff = maxLat - minLat || 1
-    const scale = lngDiff / latDiff > width / height ? width / lngDiff : height / latDiff
-    const offsetX = (width - lngDiff * scale) / 2
-    const offsetY = (height - latDiff * scale) / 2
-
-    const project = (lng, lat) => ({
-      x: offsetX + (lng - minLng) * scale,
-      y: height - (offsetY + (lat - minLat) * scale)
-    })
-
-    const paths = geoData.features.map((f, idx) => {
-      const g = f.geometry
-      const polyToPath = (poly) =>
-        poly
-          .map((ring) => {
-            if (!ring.length) return ''
-            const pts = ring.map(([lng, lat]) => {
-              const p = project(lng, lat)
-              return `${p.x.toFixed(1)},${p.y.toFixed(1)}`
-            })
-            return `M ${pts.join(' L ')} Z`
-          })
-          .join(' ')
-
-      let d = ''
-      if (g?.type === 'Polygon') d = polyToPath(g.coordinates)
-      else if (g?.type === 'MultiPolygon') d = g.coordinates.map(polyToPath).join(' ')
-      return {
-        id: f.properties?.Regiao || f.properties?.regiao || idx,
-        d
-      }
-    })
-
-    return { paths, project }
-  }, [geoData])
+    if (compareCod && !map.has(compareCod)) {
+      const cmp = enrichedStations.find((st) => st.cod === compareCod)
+      if (cmp) map.set(cmp.cod, cmp)
+    }
+    return Array.from(map.values())
+  }, [filteredStations, enrichedStations, selectedCod, compareCod])
 
   const selectedStation = useMemo(
-    () => stations.find((s) => s.cod === selectedCod) || null,
-    [stations, selectedCod]
+    () => enrichedStations.find((s) => s.cod === selectedCod) || null,
+    [enrichedStations, selectedCod]
   )
 
   return (
@@ -142,7 +141,7 @@ export default function StationPicker({
             ({fmtInt(filteredStations.length)}/{fmtInt(stations.length)})
           </span>
         </span>
-        <div className="cw-segmented" role="group" aria-label="Filtrar estações por macrorregião" style={{ maxWidth: '100%' }}>
+        <div className="cw-segmented" role="group" aria-label="Filtrar estações por domínio climático" style={{ maxWidth: '100%' }}>
           {REGIONS.map((reg) => {
             const active = regionFilter === reg
             return (
@@ -150,10 +149,11 @@ export default function StationPicker({
                 key={reg}
                 type="button"
                 aria-pressed={active}
+                title={reg === 'Todas' ? 'Todos os domínios' : getDomainLabel(reg)}
                 onClick={() => setRegionFilter(reg)}
                 className="cw-segmented-btn"
               >
-                {reg}
+                {reg === 'Todas' ? 'Todas' : getDomainShortLabel(reg)}
               </button>
             )
           })}
@@ -202,7 +202,8 @@ export default function StationPicker({
             ) : (
               filteredStations.map((st) => (
                 <option key={st.cod} value={st.cod} style={{ padding: '4px 6px' }}>
-                  {st.cod} · {st.nome} ({st.uf}) — {st.regiao}
+                  {st.cod} · {st.nome} ({st.uf}) — {st.outsidePolygons ? 'Fora dos polígonos' : getDomainShortLabel(st.macrotipo || st.regiao)}
+                  {st.subtipo ? ` [${st.subtipo}]` : ''}
                   {st.anos?.length ? ` · ${st.anos.length} anos` : ''}
                 </option>
               ))
@@ -228,7 +229,19 @@ export default function StationPicker({
                   <MapPin size={13} /> {selectedStation.nome}{' '}
                   <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 500 }}>({selectedStation.cod} · {selectedStation.uf})</span>
                 </span>
-                <span>Região: <strong style={{ color: 'var(--ink)' }}>{selectedStation.regiao}</strong></span>
+                <span>
+                  Domínio:{' '}
+                  <strong style={{ color: 'var(--ink)' }}>
+                    {selectedStation.outsidePolygons
+                      ? 'Fora dos polígonos'
+                      : getDomainLabel(selectedStation.macrotipo || selectedStation.regiao)}
+                  </strong>
+                  {selectedStation.subtipo && (
+                    <span style={{ fontFamily: 'var(--font-mono)', marginLeft: '6px', color: 'var(--ink)' }}>
+                      · Subtipo {selectedStation.subtipo}{selectedStation.subtipoDesc ? ` (${selectedStation.subtipoDesc})` : ''}
+                    </span>
+                  )}
+                </span>
                 {selectedStation.alt !== null && (
                   <span>
                     Alt: <strong style={{ color: 'var(--ink)', fontFamily: 'var(--font-mono)' }}>{fmtInt(selectedStation.alt)} m</strong>
@@ -258,57 +271,14 @@ export default function StationPicker({
             alignItems: 'center'
           }}
         >
-          {mapProjection ? (
-            <svg
-              viewBox="0 0 500 500"
-              style={{ width: '100%', maxWidth: '196px', height: 'auto', display: 'block' }}
-              role="img"
-              aria-label="Mapa de estações INMET"
-            >
-              {mapProjection.paths.map((p) => (
-                <path
-                  key={p.id}
-                  d={p.d}
-                  fill="var(--sheet)"
-                  stroke="var(--rule-strong)"
-                  strokeWidth="2"
-                />
-              ))}
-              {filteredStations.map((st) => {
-                if (st.lat === null || st.lon === null) return null
-                const pt = mapProjection.project(st.lon, st.lat)
-                const isSelected = st.cod === selectedCod
-                const isCompare = st.cod === compareCod
-                return (
-                  <circle
-                    key={st.cod}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r={isSelected ? 10 : isCompare ? 8 : 4.5}
-                    fill={isSelected ? 'var(--accent)' : isCompare ? '#D97706' : 'var(--ink-muted)'}
-                    fillOpacity={isSelected || isCompare ? 1 : 0.7}
-                    stroke={isSelected || isCompare ? 'var(--sheet)' : 'none'}
-                    strokeWidth={isSelected || isCompare ? 2.5 : 0}
-                    style={{ cursor: 'pointer' }}
-                    onClick={() => onSelectStation(st.cod)}
-                    onMouseEnter={() => setHoverStation(st)}
-                    onMouseLeave={() => setHoverStation(null)}
-                  >
-                    <title>{`${st.cod} · ${st.nome} (${st.uf})`}</title>
-                  </circle>
-                )
-              })}
-            </svg>
-          ) : (
-            <div style={{ padding: '40px 8px', fontSize: '0.8125rem', color: 'var(--ink-muted)', textAlign: 'center' }}>
-              Carregando mapa...
-            </div>
-          )}
-          <div style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)', minHeight: '18px', textAlign: 'center', marginTop: '4px' }}>
-            {hoverStation
-              ? `${hoverStation.cod} · ${hoverStation.nome} (${hoverStation.uf})`
-              : 'Clique em um ponto'}
-          </div>
+          <GeoMap
+            geoData={geoData}
+            subtypesGeo={subtypesGeo}
+            stations={mapStations}
+            selectedCod={selectedCod}
+            compareCod={compareCod}
+            onSelectStation={onSelectStation}
+          />
         </div>
       </div>
     </div>

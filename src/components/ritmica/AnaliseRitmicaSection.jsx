@@ -3,6 +3,8 @@ import {
   AlertTriangle,
   Calendar,
   Columns2,
+  Compass,
+  Copy,
   Download,
   FileSpreadsheet,
   Image as ImageIcon,
@@ -30,7 +32,9 @@ import StationPicker from './StationPicker'
 import RitmicaChart from './RitmicaChart'
 import WindCompassLegend from './WindCompassLegend'
 import DayDetailCard from './DayDetailCard'
-import { exportRitmicaCsv, exportRitmicaVector } from './ritmicaExport'
+import { buildAbntCitation, exportRitmicaCsv, exportRitmicaVector } from './ritmicaExport'
+import { CANONICAL_EPISODES } from './episodes'
+import GuidedRitmica from './guided/GuidedRitmica'
 import './ritmica.css'
 
 const DEFAULT_PANELS = Object.fromEntries(PANELS_CONFIG.map((p) => [p.id, p.defaultOn]))
@@ -60,6 +64,9 @@ export default function AnaliseRitmicaSection({
   const [enabledPanels, setEnabledPanels] = useState(DEFAULT_PANELS)
   const [selectedDayStr, setSelectedDayStr] = useState('')
   const [exportStatus, setExportStatus] = useState('')
+  const [guidedOpen, setGuidedOpen] = useState(false)
+  const [highlightedPanels, setHighlightedPanels] = useState([])
+  const [activeEpisodeId, setActiveEpisodeId] = useState('')
 
   // Compare mode (optional 2nd station or 2nd year)
   const [compareOpen, setCompareOpen] = useState(false)
@@ -71,6 +78,17 @@ export default function AnaliseRitmicaSection({
   const handleSelectStation = (cod) => {
     setSelectedCod(cod)
     setSelectedDayStr('')
+    setActiveEpisodeId('')
+  }
+
+  const handleLoadEpisode = (ep) => {
+    setSelectedCod(ep.cod)
+    setRangeMode('custom')
+    setCustomStart(ep.startDate)
+    setCustomEnd(ep.endDate)
+    setSelectedDayStr(ep.focusDate || '')
+    setActiveEpisodeId(ep.id)
+    setCompareOpen(false)
   }
 
   // 1. Load station index
@@ -344,6 +362,18 @@ export default function AnaliseRitmicaSection({
     setEnabledPanels((prev) => ({ ...prev, [id]: prev[id] === false }))
   }
 
+  const handleCopyCitation = async () => {
+    if (!selectedStationMeta || !startDate || !endDate) return
+    const text = buildAbntCitation({ station: selectedStationMeta, startDate, endDate })
+    try {
+      await navigator.clipboard.writeText(text)
+      setExportStatus('Citação ABNT copiada!')
+      setTimeout(() => setExportStatus(''), 3000)
+    } catch {
+      setExportStatus('Não foi possível copiar automaticamente.')
+    }
+  }
+
   const handleExport = async (format) => {
     if (!dailySeries.length || !selectedStationMeta) return
     const cmpStation = compareOpen && compareType === 'station'
@@ -438,6 +468,17 @@ export default function AnaliseRitmicaSection({
 
   return (
     <div className="ritmica-section" style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <div
+        role="note"
+        className="cw-surface"
+        style={{
+          padding: '10px 14px',
+          fontSize: '0.8125rem',
+          color: 'var(--ink-muted)'
+        }}
+      >
+        Nota: os filtros globais da barra superior não se aplicam à Análise Rítmica. Selecione a estação INMET e o período diretamente nos controles abaixo.
+      </div>
       {/* Controles: Seleção de estação e período */}
       <section style={{ background: 'var(--sheet)', border: '1px solid var(--rule)', borderRadius: 'var(--radius-panel)', padding: '18px 20px', display: 'flex', flexDirection: 'column', gap: '16px' }}>
         <StationPicker
@@ -711,6 +752,24 @@ export default function AnaliseRitmicaSection({
           </div>
         )}
 
+        {/* Episódios canônicos (dados confirmados INMET) */}
+        <div className="ritmica-episodes-bar" role="group" aria-label="Episódios canônicos confirmados">
+          <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--ink-muted)' }}>
+            Episódios canônicos:
+          </span>
+          {CANONICAL_EPISODES.map((ep) => (
+            <button
+              key={ep.id}
+              type="button"
+              className="ritmica-episode-btn"
+              aria-pressed={activeEpisodeId === ep.id}
+              onClick={() => handleLoadEpisode(ep)}
+            >
+              {ep.titulo}
+            </button>
+          ))}
+        </div>
+
         {/* Toggles de painéis */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 14px', alignItems: 'center', paddingTop: '10px', borderTop: '1px solid var(--rule)' }}>
           <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--ink-muted)' }}>
@@ -742,6 +801,29 @@ export default function AnaliseRitmicaSection({
                 {exportStatus}
               </span>
             )}
+            <button
+              type="button"
+              className="btn-secondary"
+              aria-pressed={guidedOpen}
+              onClick={() => setGuidedOpen((v) => !v)}
+              style={{
+                padding: '5px 10px',
+                fontSize: '0.8125rem',
+                borderColor: guidedOpen ? 'var(--accent)' : undefined,
+                color: guidedOpen ? 'var(--accent)' : undefined
+              }}
+            >
+              <Compass size={13} /> Análise guiada
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={!dailySeries.length}
+              onClick={handleCopyCitation}
+              style={{ padding: '5px 10px', fontSize: '0.8125rem' }}
+            >
+              <Copy size={13} /> Copiar citação
+            </button>
             <button
               type="button"
               className="btn-secondary"
@@ -780,10 +862,22 @@ export default function AnaliseRitmicaSection({
         method="Gráfico baseado na Análise Rítmica de Monteiro (1971), adaptado para estações automáticas do INMET em dia UTC. Como estações automáticas não registram cobertura de nuvens (nebulosidade em décimos), o painel correspondente exibe a radiação solar global diária (MJ/m²). A faixa inferior de Sistema Atmosférico reflete a classificação regional diária (massa_de_ar_final) da macrorregião da estação no banco ClimaWeb/LCGEA-UnB. As barbelas de vento no modelo de estação seguem a convenção da OMM para o Hemisfério Sul (barbelas à esquerda do eixo olhando a favor do vento; meia barbela = 2,5 m/s, barbela cheia = 5 m/s)."
       >
         {effectiveStationState.status === 'loading' ? (
-          <div style={{ padding: '20px 0', display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{ height: '16px', width: '220px', background: 'var(--field-fill)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)' }} />
-            <div style={{ height: '340px', width: '100%', background: 'var(--field-fill)', border: '1px solid var(--rule)', borderRadius: 'var(--radius)' }} />
-            <div style={{ fontSize: '0.875rem', color: 'var(--ink-muted)' }}>Carregando série diária da estação {selectedCod}...</div>
+          <div className="ritmica-loading" role="status" aria-live="polite" aria-busy="true">
+            <div className="ritmica-loading-head">
+              <span className="ritmica-loading-spinner" aria-hidden="true" />
+              <div>
+                <strong>Carregando a estação {selectedStationMeta ? `${selectedStationMeta.nome} (${selectedStationMeta.cod} · ${selectedStationMeta.uf})` : selectedCod}</strong>
+                <span>Baixando a série diária do INMET e cruzando com as massas de ar…</span>
+              </div>
+            </div>
+            <div className="ritmica-loading-panels" aria-hidden="true">
+              {['Pressão', 'Temperatura', 'Umidade', 'Vento', 'Chuva', 'Radiação', 'Sistema atmosférico'].map((p, i) => (
+                <div key={p} className="ritmica-loading-panel" style={{ animationDelay: `${i * 90}ms` }}>
+                  <span>{p}</span>
+                  <div className="ritmica-loading-bar" />
+                </div>
+              ))}
+            </div>
           </div>
         ) : effectiveStationState.status === 'error' ? (
           <div
@@ -826,6 +920,33 @@ export default function AnaliseRitmicaSection({
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {activeEpisodeId && (() => {
+              const ep = CANONICAL_EPISODES.find((item) => item.id === activeEpisodeId)
+              if (!ep) return null
+              return (
+                <div
+                  role="status"
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius)',
+                    background: 'var(--field-fill)',
+                    border: '1px solid var(--accent)',
+                    fontSize: '0.8125rem',
+                    color: 'var(--ink)',
+                    lineHeight: 1.5
+                  }}
+                >
+                  <strong>{ep.titulo} ({ep.subtitulo}):</strong> {ep.oQueObservar}{' '}
+                  <span style={{ color: 'var(--ink-muted)' }}>Evidência: {ep.evidencia}</span>
+                </div>
+              )
+            })()}
+            {guidedOpen && (
+              <GuidedRitmica
+                onHighlightPanels={setHighlightedPanels}
+                onClose={() => setGuidedOpen(false)}
+              />
+            )}
             {!hasAirMassInPeriod && enabledPanels.massa !== false && (
               <div
                 role="status"
@@ -853,6 +974,7 @@ export default function AnaliseRitmicaSection({
                     theme={theme}
                     onSelectDay={setSelectedDayStr}
                     stationLabel={stationLabel}
+                    highlightedPanels={highlightedPanels}
                   />
                 </div>
                 <div>
@@ -889,6 +1011,7 @@ export default function AnaliseRitmicaSection({
                   theme={theme}
                   onSelectDay={setSelectedDayStr}
                   stationLabel={stationLabel}
+                  highlightedPanels={highlightedPanels}
                 />
                 {selectedDayObj && (
                   <DayDetailCard

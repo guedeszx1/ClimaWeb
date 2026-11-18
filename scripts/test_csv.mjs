@@ -67,19 +67,19 @@ test('buildClimaRecordsCsv respects useFinalClassification without mutating reco
   const linesFinal = csvFinal.slice(1).split('\n')
   assert.equal(
     linesFinal[0],
-    'data_iso,regiao,massa_de_ar_final,massa_de_ar_ia,status_informacao,descricao,estacao,data_verificacao_iso'
+    'data_iso,regiao,massa_de_ar_final,massa_de_ar_ia,status_informacao,descricao,estacao,data_verificacao_iso,macrotipo'
   )
   assert.equal(
     linesFinal[1],
-    '2024-01-15,Centro,mEc,mTa,Corrigido por humano,"Frente, chuva",Verão,2024-02-01'
+    '2024-01-15,Centro,mEc,mTa,Corrigido por humano,"Frente, chuva",Verão,2024-02-01,4 Clima tropical do Brasil Central (úmido-seco)'
   )
 
   const csvIa = buildClimaRecordsCsv(records, { useFinalClassification: false })
   const linesIa = csvIa.slice(1).split('\n')
-  assert.equal(linesIa[0], 'data_iso,regiao,massa_de_ar_ia,status_informacao,descricao,estacao')
+  assert.equal(linesIa[0], 'data_iso,regiao,massa_de_ar_ia,status_informacao,descricao,estacao,macrotipo')
   assert.equal(
     linesIa[1],
-    '2024-01-15,Centro,mTa,100% IA (Não Validado),"Frente, chuva",Verão'
+    '2024-01-15,Centro,mTa,Corrigido por humano,"Frente, chuva",Verão,4 Clima tropical do Brasil Central (úmido-seco)'
   )
 })
 
@@ -107,6 +107,6 @@ test('formatActiveFiltersSummary summarizes active filters and defaults cleanly'
       selectedMasses: ['mPa'],
       onlyDivergent: true
     }),
-    'Regiões: Centro, Sul · Massas: mPa · Somente divergentes'
+    'Domínios: Centro (4 Trop. Brasil Central), Sul (5 Subtropical úmido) · Massas: mPa · Somente divergentes'
   )
 })

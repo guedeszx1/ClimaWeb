@@ -79,7 +79,8 @@ export function buildRitmicaEChartOption({
   theme = 'light',
   isMobile = false,
   includeDataZoom = true,
-  targetHeight = null
+  targetHeight = null,
+  highlightedPanels = []
 }) {
   const { tokens } = buildChartTheme(theme)
   const isDark = theme === 'dark'
@@ -112,9 +113,13 @@ export function buildRitmicaEChartOption({
   const gridLeft = isMobile ? 66 : 86
   const gridRight = isMobile ? 12 : 18
 
+  const highlightSet = new Set(Array.isArray(highlightedPanels) ? highlightedPanels : [])
+  const hasHighlight = highlightSet.size > 0
+
   activePanels.forEach((panel, idx) => {
     const panelH = Math.round(panel.weight * baseUnitPx)
     const isLast = idx === activePanels.length - 1
+    const isHighlighted = hasHighlight && highlightSet.has(panel.id)
 
     grids.push({
       left: gridLeft,
@@ -122,8 +127,13 @@ export function buildRitmicaEChartOption({
       top: cursorY,
       height: panelH,
       show: true,
-      borderColor: tokens.ruleStrong,
-      borderWidth: 1
+      borderColor: isHighlighted ? tokens.accent : tokens.ruleStrong,
+      borderWidth: isHighlighted ? 2.5 : 1,
+      backgroundColor: isHighlighted
+        ? isDark
+          ? 'rgba(111, 168, 232, 0.08)'
+          : 'rgba(27, 95, 170, 0.05)'
+        : 'transparent'
     })
     cursorY += panelH + gapPx
 

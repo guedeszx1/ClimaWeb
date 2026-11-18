@@ -1,4 +1,4 @@
-import { STATUS_IA_NAO_VALIDADO } from '../constants/climaStatus.js'
+import { getDomainLabel, getDomainShortLabel } from '../domain/climaticDomains.js'
 
 export const CSV_BOM = '\uFEFF'
 export const CSV_SEPARATOR = ','
@@ -101,7 +101,9 @@ export function formatActiveFiltersSummary(filters = {}) {
     parts.push(`Estações: ${filters.selectedSeasons.join(', ')}`)
   }
   if (Array.isArray(filters.selectedRegions) && filters.selectedRegions.length > 0) {
-    parts.push(`Regiões: ${filters.selectedRegions.join(', ')}`)
+    parts.push(
+      `Domínios: ${filters.selectedRegions.map((r) => `${r} (${getDomainShortLabel(r)})`).join(', ')}`
+    )
   }
   if (Array.isArray(filters.selectedMasses) && filters.selectedMasses.length > 0) {
     parts.push(`Massas: ${filters.selectedMasses.join(', ')}`)
@@ -132,15 +134,17 @@ export function buildClimaRecordsCsv(records = [], { useFinalClassification = tr
         { key: 'status_informacao', label: 'status_informacao' },
         { key: 'descricao', label: 'descricao' },
         { key: 'estacao', label: 'estacao' },
-        { key: 'data_verificacao', label: 'data_verificacao_iso', format: formatIsoDate }
+        { key: 'data_verificacao', label: 'data_verificacao_iso', format: formatIsoDate },
+        { key: 'regiao', label: 'macrotipo', format: getDomainLabel }
       ]
     : [
         { key: 'data_exibicao', label: 'data_iso', format: formatIsoDate },
         { key: 'regiao', label: 'regiao' },
         { key: 'massa_de_ar_ia', label: 'massa_de_ar_ia' },
-        { key: 'status_informacao', label: 'status_informacao', format: () => STATUS_IA_NAO_VALIDADO },
+        { key: 'status_informacao', label: 'status_informacao' },
         { key: 'descricao', label: 'descricao' },
-        { key: 'estacao', label: 'estacao' }
+        { key: 'estacao', label: 'estacao' },
+        { key: 'regiao', label: 'macrotipo', format: getDomainLabel }
       ]
 
   return buildCsvString({ headers, rows: records })

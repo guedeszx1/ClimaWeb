@@ -10,6 +10,7 @@ import SERVER_WASM from '@finos/perspective/dist/wasm/perspective-server.wasm?ur
 import CLIENT_WASM from '@finos/perspective-viewer/dist/wasm/perspective-viewer.wasm?url'
 import { fetchInmetRegiaoDiario } from '../services/inmetService'
 import { normalizeMass } from '../constants/glossario'
+import { getDomainLabel } from '../domain/climaticDomains'
 import MethodNote from './MethodNote'
 
 let perspectiveInitPromise = null
@@ -30,6 +31,7 @@ const PERSPECTIVE_SCHEMA = {
   mes: 'string',
   estacao: 'string',
   regiao: 'string',
+  macrotipo: 'string',
   massa_final: 'string',
   massa_ia: 'string',
   status_auditoria: 'string',
@@ -57,11 +59,11 @@ const PRESET_VIEWS = [
   },
   {
     id: 'dias-massa-regiao',
-    label: 'Dias por massa e região',
+    label: 'Dias por massa e domínio',
     config: {
       plugin: 'Datagrid',
       group_by: ['massa_final'],
-      split_by: ['regiao'],
+      split_by: ['macrotipo'],
       columns: ['data'],
       aggregates: { data: 'count' },
       sort: [['data', 'desc']]
@@ -149,6 +151,7 @@ export default function PerspectiveExplorer({ filteredData = [], theme = 'light'
         mes: monthStr,
         estacao: item.estacao || 'Não Informada',
         regiao: item.regiao || 'Não Informada',
+        macrotipo: getDomainLabel(item.regiao),
         massa_final: normalizeMass(item.massa_de_ar_final),
         massa_ia: normalizeMass(item.massa_de_ar_ia),
         status_auditoria: item.status_informacao || 'Não Informado',

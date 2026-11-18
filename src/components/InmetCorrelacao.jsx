@@ -7,6 +7,7 @@ import GlossaryTerm from './GlossaryTerm'
 import MassBadge from './MassBadge'
 import { WindBarbMini } from './synoptic/StationGlyph'
 import { GLOSSARIO, normalizeMass } from '../constants/glossario'
+import { getDomainLabel } from '../domain/climaticDomains'
 import { getMassHex, getPlotTheme } from '../constants/themeTokens'
 import { fetchInmetRegiaoDiario, resetInmetCache } from '../services/inmetService'
 import { medianAndIqr, quantile } from '../utils/stats'
@@ -533,6 +534,7 @@ export default function InmetCorrelacao({ filteredData = [], selectedRegions = [
     () => [
       { key: 'data', label: 'data_iso' },
       { key: 'regiao', label: 'regiao' },
+      { key: 'regiao', label: 'macrotipo', format: getDomainLabel },
       { key: 'massa', label: 'massa_de_ar_final' },
       { key: 't_med', label: 'temperatura_media_C' },
       { key: 'ur_med', label: 'umidade_relativa_pct' },
@@ -745,7 +747,7 @@ export default function InmetCorrelacao({ filteredData = [], selectedRegions = [
 
       {/* Série temporal dividida em 2 painéis */}
       <FigureFrame
-        title={`Como temperatura, umidade e precipitação respondem às massas de ar na região ${effectiveRegion}?`}
+        title={`Como temperatura, umidade e precipitação respondem às massas de ar em ${getDomainLabel(effectiveRegion)}?`}
         exportSpec={{
           description: `serie_temporal_${effectiveRegion}`,
           usesInmet: true,
@@ -758,21 +760,21 @@ export default function InmetCorrelacao({ filteredData = [], selectedRegions = [
           csvHeaders: boxCsvHeaders,
           csvRows: timelineCsvRows
         }}
-        caption={`n = ${timelineOptions.nRows.toLocaleString('pt-BR')} dias na região ${effectiveRegion} · Período: ${periodLabel} · Fonte: INMET (UTC 00–23h) + ClimaWeb.`}
+        caption={`n = ${timelineOptions.nRows.toLocaleString('pt-BR')} dias em ${getDomainLabel(effectiveRegion)} · Período: ${periodLabel} · Fonte: INMET (UTC 00–23h) + ClimaWeb.`}
         howToRead="As faixas verticais coloridas no fundo indicam qual massa de ar predominava em cada sequência de dias. O painel superior mostra temperatura (°C) e umidade (%); o inferior mostra a precipitação diária (mm)."
-        method="Junção exata por (data UTC, macrorregião). Precipitação diária corresponde à média entre as estações da região da soma diária (00–23h UTC) em mm."
+        method="Junção exata por (data UTC, domínio climático). Precipitação diária corresponde à média entre as estações do domínio da soma diária (00–23h UTC) em mm."
         headerRight={
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <label htmlFor="inmet-region-select" style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)' }}>Região:</label>
+            <label htmlFor="inmet-region-select" style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)' }}>Domínio:</label>
             <select
               id="inmet-region-select"
               value={effectiveRegion}
               onChange={(e) => setSelectedRegion(e.target.value)}
               className="premium-select"
-              style={{ minWidth: '150px' }}
+              style={{ minWidth: '180px' }}
             >
               {availableRegions.map((r) => (
-                <option key={r} value={r}>{r}</option>
+                <option key={r} value={r}>{getDomainLabel(r)}</option>
               ))}
             </select>
           </div>

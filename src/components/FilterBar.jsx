@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Bookmark, ChevronDown, Filter, RefreshCw, Search, X } from 'lucide-react'
 import FilterChips from './FilterChips'
 import { GLOSSARIO } from '../constants/glossario'
+import { getDomainLabel, getDomainShortLabel } from '../domain/climaticDomains'
+import { MET_SEASONS, MONTH_OPTIONS } from '../domain/filters'
 import { AUDIT_STATUS_OPTIONS } from '../constants/climaStatus'
 import { fmtInt } from '../utils/format'
 
@@ -89,6 +91,8 @@ export default function FilterBar({
     selectedYears, setSelectedYears,
     selectedRegions, setSelectedRegions,
     selectedSeasons, setSelectedSeasons,
+    selectedMetSeasons = [], setSelectedMetSeasons,
+    selectedRecurringMonths = [], setSelectedRecurringMonths,
     selectedMasses, setSelectedMasses,
     selectedAuditStatuses, setSelectedAuditStatuses,
     onlyDivergent, setOnlyDivergent,
@@ -96,9 +100,31 @@ export default function FilterBar({
     startDate, setStartDate,
     endDate, setEndDate,
     dateRangeInvalid,
+    exclusiveNotice,
+    clearExclusiveNotice,
     filterOptions,
     handleToggleFilter
   } = filters
+
+  const [draftSearch, setDraftSearch] = useState(null)
+  const searchTimerRef = useRef(null)
+  useEffect(() => () => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+  }, [])
+  const searchInputValue = draftSearch !== null ? draftSearch : textSearch
+  const handleSearchChange = (val) => {
+    setDraftSearch(val)
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+    searchTimerRef.current = setTimeout(() => {
+      setTextSearch(val)
+      setDraftSearch(null)
+    }, 250)
+  }
+  const handleResetClick = () => {
+    if (searchTimerRef.current) clearTimeout(searchTimerRef.current)
+    setDraftSearch(null)
+    onReset()
+  }
 
   const openDropdown = (name, e) => {
     if (openPopover === name) {
@@ -126,7 +152,7 @@ export default function FilterBar({
   }
   selectedRegions.forEach((r) => activeChips.push({
     key: `r-${r}`,
-    label: `Região: ${r}`,
+    label: `Domínio: ${getDomainShortLabel(r)}`,
     onRemove: () => handleToggleFilter(r, selectedRegions, setSelectedRegions)
   }))
   selectedSeasons.forEach((s) => activeChips.push({
@@ -134,6 +160,22 @@ export default function FilterBar({
     label: `Estação: ${s}`,
     onRemove: () => handleToggleFilter(s, selectedSeasons, setSelectedSeasons)
   }))
+  selectedMetSeasons.forEach((ms) => {
+    const opt = MET_SEASONS.find((o) => o.key === ms)
+    activeChips.push({
+      key: `ms-${ms}`,
+      label: `Est. met.: ${opt?.label || ms}`,
+      onRemove: () => handleToggleFilter(ms, selectedMetSeasons, setSelectedMetSeasons)
+    })
+  })
+  selectedRecurringMonths.forEach((m) => {
+    const opt = MONTH_OPTIONS.find((o) => o.key === m)
+    activeChips.push({
+      key: `mo-${m}`,
+      label: `Mês: ${opt?.short || m}`,
+      onRemove: () => handleToggleFilter(m, selectedRecurringMonths, setSelectedRecurringMonths)
+    })
+  })
   selectedMasses.forEach((m) => activeChips.push({
     key: `m-${m}`,
     label: `Massa: ${m}`,
@@ -205,6 +247,15 @@ export default function FilterBar({
           </div>
         )}
       </div>
+      <div className="cw-rule-top">
+        <FilterChips
+          label="Meses recorrentes (todos os anos)"
+          options={MONTH_OPTIONS.map((m) => m.key)}
+          selected={selectedRecurringMonths}
+          onToggle={(m) => handleToggleFilter(m, selectedRecurringMonths, setSelectedRecurringMonths)}
+          formatOptionLabel={(k) => MONTH_OPTIONS.find((m) => m.key === k)?.short || k}
+        />
+      </div>
     </div>
   )
 
@@ -243,7 +294,7 @@ export default function FilterBar({
               onClick={(e) => openDropdown('periodo', e)}
               style={{ fontSize: '0.8125rem', padding: '6px 10px' }}
             >
-              Período {(selectedYears.length > 0 || startDate || endDate) ? '•' : ''} <ChevronDown size={14} />
+              Período {(selectedYears.length > 0 || startDate || endDate || selectedRecurringMonths.length > 0) ? '•' : ''} <ChevronDown size={14} />
             </button>
 
             <button
@@ -263,7 +314,7 @@ export default function FilterBar({
               onClick={(e) => openDropdown('estacoes', e)}
               style={{ fontSize: '0.8125rem', padding: '6px 10px' }}
             >
-              Estações do ano {selectedSeasons.length > 0 ? `(${selectedSeasons.length})` : ''} <ChevronDown size={14} />
+              Estações do ano {(selectedSeasons.length + selectedMetSeasons.length) > 0 ? `(${selectedSeasons.length + selectedMetSeasons.length})` : ''} <ChevronDown size={14} />
             </button>
 
             <button
@@ -287,14 +338,14 @@ export default function FilterBar({
             </button>
 
             <div style={{ position: 'relative', flex: '1 1 190px', minWidth: '160px', maxWidth: '260px' }}>
-              <label htmlFor="filter-text-search" style={{ position: 'absolute', left: '-9999px' }}>Busca</label>
+              <label htmlFor="filter-text-search" style={{ position: 'absolute', left: '-9999px' }}>Busca na descrição</label>
               <Search size={14} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--ink-muted)', pointerEvents: 'none' }} />
               <input
                 id="filter-text-search"
                 type="text"
-                placeholder="Buscar descrição, região, massa..."
-                value={textSearch}
-                onChange={(e) => setTextSearch(e.target.value)}
+                placeholder="Buscar na descrição..."
+                value={searchInputValue}
+                onChange={(e) => handleSearchChange(e.target.value)}
                 className="premium-input"
                 style={{ paddingLeft: '30px', paddingTop: '5px', paddingBottom: '5px', fontSize: '0.8125rem' }}
               />
@@ -325,7 +376,7 @@ export default function FilterBar({
               {activeChips.length > 0 && (
                 <button
                   type="button"
-                  onClick={onReset}
+                  onClick={handleResetClick}
                   className="btn-secondary"
                   style={{ fontSize: '0.8125rem', padding: '6px 12px', marginLeft: '8px' }}
                 >
@@ -374,6 +425,36 @@ export default function FilterBar({
             </div>
           </div>
         )}
+
+        {exclusiveNotice && (
+          <div
+            role="status"
+            style={{
+              marginTop: '6px',
+              padding: '6px 10px',
+              borderRadius: '6px',
+              border: '1px solid var(--rule-strong)',
+              background: 'var(--sheet)',
+              fontSize: '0.8125rem',
+              color: 'var(--ink)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '8px'
+            }}
+          >
+            <span>{exclusiveNotice}</span>
+            <button
+              type="button"
+              onClick={clearExclusiveNotice}
+              aria-label="Fechar aviso"
+              className="btn-secondary"
+              style={{ padding: '2px 6px', minHeight: '24px', fontSize: '0.75rem' }}
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Fixed-position Desktop Popover */}
@@ -388,19 +469,31 @@ export default function FilterBar({
           {openPopover === 'periodo' && renderPeriodContent()}
           {openPopover === 'regioes' && (
             <FilterChips
-              label="Macrorregiões"
+              label="Domínios climáticos (Mendonça, 2007)"
               options={filterOptions.regions}
               selected={selectedRegions}
               onToggle={(r) => handleToggleFilter(r, selectedRegions, setSelectedRegions)}
+              formatOptionLabel={getDomainLabel}
             />
           )}
           {openPopover === 'estacoes' && (
-            <FilterChips
-              label="Estações do ano"
-              options={filterOptions.seasons}
-              selected={selectedSeasons}
-              onToggle={(s) => handleToggleFilter(s, selectedSeasons, setSelectedSeasons)}
-            />
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+              <FilterChips
+                label="Estações do ano"
+                options={filterOptions.seasons}
+                selected={selectedSeasons}
+                onToggle={(s) => handleToggleFilter(s, selectedSeasons, setSelectedSeasons)}
+              />
+              <div className="cw-rule-top">
+                <FilterChips
+                  label="Estação meteorológica"
+                  options={MET_SEASONS.map((m) => m.key)}
+                  selected={selectedMetSeasons}
+                  onToggle={(ms) => handleToggleFilter(ms, selectedMetSeasons, setSelectedMetSeasons)}
+                  formatOptionLabel={(k) => MET_SEASONS.find((m) => m.key === k)?.label || k}
+                />
+              </div>
+            </div>
           )}
           {openPopover === 'massas' && (
             <FilterChips
@@ -442,16 +535,24 @@ export default function FilterBar({
           {renderPeriodContent()}
 
           <FilterChips
-            label="Regiões"
+            label="Domínios climáticos (Mendonça, 2007)"
             options={filterOptions.regions}
             selected={selectedRegions}
             onToggle={(r) => handleToggleFilter(r, selectedRegions, setSelectedRegions)}
+            formatOptionLabel={getDomainLabel}
           />
           <FilterChips
             label="Estações do ano"
             options={filterOptions.seasons}
             selected={selectedSeasons}
             onToggle={(s) => handleToggleFilter(s, selectedSeasons, setSelectedSeasons)}
+          />
+          <FilterChips
+            label="Estação meteorológica"
+            options={MET_SEASONS.map((m) => m.key)}
+            selected={selectedMetSeasons}
+            onToggle={(ms) => handleToggleFilter(ms, selectedMetSeasons, setSelectedMetSeasons)}
+            formatOptionLabel={(k) => MET_SEASONS.find((m) => m.key === k)?.label || k}
           />
           <FilterChips
             label="Massas de ar"
@@ -469,20 +570,20 @@ export default function FilterBar({
           {renderAuditContent()}
 
           <div>
-            <label htmlFor="mobile-filter-search" style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)', display: 'block', marginBottom: '4px' }}>Busca textual</label>
+            <label htmlFor="mobile-filter-search" style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)', display: 'block', marginBottom: '4px' }}>Busca na descrição</label>
             <input
               id="mobile-filter-search"
               type="text"
-              value={textSearch}
-              onChange={(e) => setTextSearch(e.target.value)}
-              placeholder="Descrição, região, massa, data..."
+              value={searchInputValue}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              placeholder="Buscar na descrição..."
               className="premium-input"
             />
           </div>
 
           <div style={{ display: 'flex', gap: '10px', marginTop: 'auto', paddingTop: '12px', borderTop: '1px solid var(--rule)' }}>
-            <button type="button" onClick={onReset} className="btn-secondary" style={{ flex: 1 }}>Limpar</button>
-            <button type="button" onClick={() => setMobileSheetOpen(false)} className="btn-primary" style={{ flex: 1 }}>Aplicar</button>
+            <button type="button" onClick={handleResetClick} className="btn-secondary" style={{ flex: 1 }}>Limpar</button>
+            <button type="button" onClick={() => setMobileSheetOpen(false)} className="btn-primary" style={{ flex: 1 }}>Concluído (aplicado ao vivo)</button>
           </div>
         </div>
       )}

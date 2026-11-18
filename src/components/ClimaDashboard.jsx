@@ -79,12 +79,16 @@ export default function ClimaDashboard() {
     selectedYears,
     selectedRegions,
     selectedSeasons,
+    selectedMetSeasons,
+    selectedRecurringMonths,
     selectedMasses,
     selectedAuditStatuses,
     onlyDivergent,
     textSearch,
     startDate,
     endDate,
+    needsOlderData,
+    periodSummary,
     filteredData,
     handleResetFilters,
     handleLoadAnalysis
@@ -150,13 +154,28 @@ export default function ClimaDashboard() {
 
   const toggleTheme = () => setTheme((t) => (t === 'light' ? 'dark' : 'light'))
 
+  const initialLoadedRef = useRef(false)
+  const olderLoadedRef = useRef(false)
+  const lastRefreshTriggerRef = useRef(0)
+
   useEffect(() => {
+    const isRefresh = refreshTrigger !== lastRefreshTriggerRef.current
+    const wantOlder = needsOlderData || olderLoadedRef.current
+    if (!isRefresh && initialLoadedRef.current && (!wantOlder || olderLoadedRef.current)) {
+      return
+    }
+    lastRefreshTriggerRef.current = refreshTrigger
     let cancelled = false
 
     const loadRecords = async () => {
       try {
-        const dataList = await fetchClimaRecords({ forceRefresh: refreshTrigger > 0 })
+        const dataList = await fetchClimaRecords({
+          forceRefresh: isRefresh,
+          includeOlder: wantOlder
+        })
         if (!cancelled) {
+          initialLoadedRef.current = true
+          if (wantOlder) olderLoadedRef.current = true
           setAllData(dataList)
           setErrorInfo(null)
         }
@@ -182,7 +201,7 @@ export default function ClimaDashboard() {
     return () => {
       cancelled = true
     }
-  }, [refreshTrigger])
+  }, [refreshTrigger, needsOlderData])
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -208,6 +227,8 @@ export default function ClimaDashboard() {
           years: selectedYears,
           regions: selectedRegions,
           seasons: selectedSeasons,
+          metSeasons: selectedMetSeasons,
+          recurringMonths: selectedRecurringMonths,
           masses: selectedMasses,
           auditStatuses: selectedAuditStatuses,
           onlyDivergent,
@@ -227,22 +248,20 @@ export default function ClimaDashboard() {
     }
   }
 
-  const { periodStart, periodEnd } = useMemo(() => {
-    if (filteredData.length === 0) return { periodStart: '', periodEnd: '' }
-    const dates = filteredData.map((d) => d.data_exibicao).filter(Boolean).sort()
-    return {
-      periodStart: dates[0] || '',
-      periodEnd: dates[dates.length - 1] || ''
-    }
-  }, [filteredData])
+  const periodStart = periodSummary?.start || ''
+  const periodEnd = periodSummary?.end || ''
 
   const dateLimitsAll = useMemo(() => {
     if (allData.length === 0) return { min: '', max: '' }
-    const dates = allData.map((item) => item.data_exibicao).filter(Boolean).sort()
-    return {
-      min: dates[0],
-      max: dates[dates.length - 1]
+    let min = ''
+    let max = ''
+    for (let i = 0; i < allData.length; i++) {
+      const d = allData[i].data_exibicao
+      if (!d) continue
+      if (!min || d < min) min = d
+      if (!max || d > max) max = d
     }
+    return { min, max }
   }, [allData])
 
   const kpis = useMemo(() => {

@@ -1,6 +1,7 @@
 import Glossary from './Glossary'
 import FigureFrame from './FigureFrame'
 import StationGlyph from './synoptic/StationGlyph'
+import { MENDONCA_CITATION, MENDONCA_DATA_NOTE } from '../domain/climaticDomains'
 
 export default function AboutSection({ theme = 'light' }) {
   const lockupSrc = theme === 'dark'
@@ -17,8 +18,12 @@ export default function AboutSection({ theme = 'light' }) {
         <p className="cw-prose" style={{ color: 'var(--ink-muted)', fontSize: '1rem' }}>
           Plataforma de análise climatológica desenvolvida no Laboratório de Climatologia Geográfica (LCGEA) da
           Universidade de Brasília (UnB), no âmbito do PIBIC, por Rafael Guedes e João Vitor. Os registros combinam
-          classificações automatizadas de massas de ar atuantes nas cinco macrorregiões brasileiras, auditoria por
+          classificações automatizadas de massas de ar atuantes nos cinco domínios climáticos brasileiros, auditoria por
           especialistas a partir das cartas sinóticas do INMET e séries diárias de estações meteorológicas (dias UTC 00–23h).
+        </p>
+
+        <p className="cw-prose" style={{ color: 'var(--ink-muted)', fontSize: '0.875rem', marginTop: '10px' }}>
+          <strong>Divisão climática:</strong> {MENDONCA_CITATION} {MENDONCA_DATA_NOTE}
         </p>
 
         <div className="cw-rule-top" style={{ marginTop: '18px', display: 'flex', flexWrap: 'wrap', gap: '24px', alignItems: 'center', justifyContent: 'space-between' }}>

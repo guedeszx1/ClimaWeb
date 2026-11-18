@@ -1,6 +1,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { Map, Download, AlertTriangle, RefreshCw } from 'lucide-react'
 import { GLOSSARIO } from '../constants/glossario'
+import { getDomainLabel, getDomainShortLabel, resolveRegionKeyFromProps } from '../domain/climaticDomains'
 import { useExportMetadata } from '../context/useExportMetadata'
 import { exportPublicationPng } from '../utils/exportHelpers'
 import StationGlyph from './synoptic/StationGlyph'
@@ -20,33 +21,49 @@ const BrazilMap = forwardRef(function BrazilMap(
 ) {
   const containerRef = useRef(null)
   const meta = useExportMetadata()
-  const [tooltip, setTooltip] = useState({ show: false, x: 0, y: 0, region: '', mass: '' })
+  const [tooltip, setTooltip] = useState({ show: false, x: 0, y: 0, region: '', mass: '', subtipo: '', descricao: '' })
   const [geoData, setGeoData] = useState(null)
+  const [subtypesGeo, setSubtypesGeo] = useState(null)
+  const [showSubtypes, setShowSubtypes] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [geoError, setGeoError] = useState('')
   const [retryCount, setRetryCount] = useState(0)
 
   useEffect(() => {
     let cancelled = false
-    fetch('/mapa_brasil_regioes.json')
-      .then((res) => {
+    const loadMain = async () => {
+      try {
+        let res = await fetch('/mapa_brasil_mendonca_macrotipos.json')
+        if (!res.ok) {
+          res = await fetch('/mapa_brasil_regioes.json')
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
-        return res.json()
-      })
-      .then((data) => {
+        const data = await res.json()
         if (!cancelled) {
           setGeoData(data)
           setGeoError('')
           setIsLoading(false)
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         console.error('Erro ao carregar GeoJSON:', err)
         if (!cancelled) {
-          setGeoError('Não foi possível carregar o mapa regional.')
+          setGeoError('Não foi possível carregar o mapa climático.')
           setIsLoading(false)
         }
-      })
+      }
+    }
+    const loadSubtypes = async () => {
+      try {
+        const res = await fetch('/mapa_brasil_mendonca.json')
+        if (!res.ok) return
+        const data = await res.json()
+        if (!cancelled) setSubtypesGeo(data)
+      } catch {
+        // optional subtype layer
+      }
+    }
+    loadMain()
+    loadSubtypes()
     return () => {
       cancelled = true
     }
@@ -68,14 +85,16 @@ const BrazilMap = forwardRef(function BrazilMap(
 
   const getRegionMass = (region) => regionMassMap[region] || 'Não Informada'
 
-  const handleMouseMove = (e, region) => {
+  const handleMouseMove = (e, region, subtipo = '', descricao = '') => {
     const mass = getRegionMass(region)
     setTooltip({
       show: true,
       x: e.pageX - 120,
       y: e.pageY - 130,
       region,
-      mass
+      mass,
+      subtipo,
+      descricao
     })
   }
 
@@ -108,8 +127,8 @@ const BrazilMap = forwardRef(function BrazilMap(
     exportPng: exportAsPng
   }))
 
-  const projectedPaths = useMemo(() => {
-    if (!geoData || !geoData.features) return []
+  const { projectedPaths, projectedSubtypes } = useMemo(() => {
+    if (!geoData || !geoData.features) return { projectedPaths: [], projectedSubtypes: [] }
 
     let minLng = Infinity, maxLng = -Infinity
     let minLat = Infinity, maxLat = -Infinity
@@ -170,8 +189,8 @@ const BrazilMap = forwardRef(function BrazilMap(
       return ''
     }
 
-    return geoData.features.map((feature, idx) => {
-      const region_key = feature.properties?.region_key || 'Não Informada'
+    const mainPaths = geoData.features.map((feature, idx) => {
+      const region_key = resolveRegionKeyFromProps(feature.properties) || 'Não Informada'
       const d = getPathData(feature.geometry)
 
       let rMinX = Infinity, rMaxX = -Infinity, rMinY = Infinity, rMaxY = -Infinity
@@ -195,7 +214,7 @@ const BrazilMap = forwardRef(function BrazilMap(
       const gy = cy + off.dy
 
       return {
-        id: feature.properties?.fid || idx,
+        id: feature.properties?.macrotipo_id || feature.properties?.fid || idx,
         region_key,
         d,
         cx,
@@ -207,7 +226,39 @@ const BrazilMap = forwardRef(function BrazilMap(
         gyPct: (gy / height) * 100
       }
     })
-  }, [geoData])
+
+    const subPaths = (subtypesGeo?.features || []).map((feature, idx) => {
+      const props = feature.properties || {}
+      const region_key = resolveRegionKeyFromProps(props) || 'Não Informada'
+      const d = getPathData(feature.geometry)
+
+      let rMinX = Infinity, rMaxX = -Infinity, rMinY = Infinity, rMaxY = -Infinity
+      const updateBox = (pt) => {
+        const [x, y] = projectXY(pt)
+        if (x < rMinX) rMinX = x
+        if (x > rMaxX) rMaxX = x
+        if (y < rMinY) rMinY = y
+        if (y > rMaxY) rMaxY = y
+      }
+      if (feature.geometry?.type === 'Polygon') {
+        feature.geometry.coordinates.forEach((ring) => ring.forEach(updateBox))
+      } else if (feature.geometry?.type === 'MultiPolygon') {
+        feature.geometry.coordinates.forEach((poly) => poly.forEach((ring) => ring.forEach(updateBox)))
+      }
+
+      return {
+        id: props.subtipo || idx,
+        subtipo: props.subtipo || '',
+        descricao: props.descricao || '',
+        region_key,
+        d,
+        cx: Number.isFinite(rMinX) ? (rMinX + rMaxX) / 2 : 250,
+        cy: Number.isFinite(rMinY) ? (rMinY + rMaxY) / 2 : 250
+      }
+    })
+
+    return { projectedPaths: mainPaths, projectedSubtypes: subPaths }
+  }, [geoData, subtypesGeo])
 
   const tooltipDetails = GLOSSARIO[tooltip.mass] || GLOSSARIO['Não Informada']
 
@@ -250,6 +301,19 @@ const BrazilMap = forwardRef(function BrazilMap(
           </div>
         ) : (
           <>
+            {projectedSubtypes.length > 0 && (
+              <div className="no-print no-export" style={{ alignSelf: 'flex-end', marginBottom: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowSubtypes((v) => !v)}
+                  aria-pressed={showSubtypes}
+                  className={showSubtypes ? 'btn-primary' : 'btn-secondary'}
+                  style={{ padding: '4px 10px', fontSize: '0.78rem', minHeight: '32px' }}
+                >
+                  {showSubtypes ? 'Ocultar subtipos (1a–5b)' : 'Mostrar subtipos (1a–5b)'}
+                </button>
+              </div>
+            )}
             <div style={{ position: 'relative', width: '100%', maxWidth: '420px' }}>
               <svg viewBox="0 0 500 500" style={{ width: '100%', display: 'block' }}>
                 {projectedPaths.map((path) => (
@@ -264,6 +328,37 @@ const BrazilMap = forwardRef(function BrazilMap(
                     onMouseMove={(e) => handleMouseMove(e, path.region_key)}
                     onMouseLeave={handleMouseLeave}
                   />
+                ))}
+
+                {/* Optional Mendonça (2007) subtype outlines + labels (1a..5b) */}
+                {showSubtypes && projectedSubtypes.map((sub) => (
+                  <g key={`sub-${sub.id}`}>
+                    <path
+                      d={sub.d}
+                      fill="transparent"
+                      stroke="var(--ink)"
+                      strokeOpacity="0.45"
+                      strokeWidth="0.9"
+                      strokeDasharray="2 2"
+                      onMouseMove={(e) => handleMouseMove(e, sub.region_key, sub.subtipo, sub.descricao)}
+                      onMouseLeave={handleMouseLeave}
+                    />
+                    {sub.subtipo && Number.isFinite(sub.cx) && Number.isFinite(sub.cy) && (
+                      <text
+                        x={sub.cx}
+                        y={sub.cy}
+                        textAnchor="middle"
+                        dominantBaseline="central"
+                        fontSize="9.5"
+                        fontFamily="var(--font-mono)"
+                        fontWeight="600"
+                        fill="var(--ink)"
+                        style={{ paintOrder: 'stroke', stroke: 'var(--sheet)', strokeWidth: 3, pointerEvents: 'none' }}
+                      >
+                        {sub.subtipo}
+                      </text>
+                    )}
+                  </g>
                 ))}
 
                 {/* Leader lines for offset station glyphs */}
@@ -348,7 +443,7 @@ const BrazilMap = forwardRef(function BrazilMap(
                       <StationGlyph
                         size={96}
                         showValues={true}
-                        label={path.region_key}
+                        label={getDomainLabel(path.region_key)}
                         mass={g.mass}
                         windDirDeg={g.windDirDeg}
                         windSpeedMs={g.windSpeedMs}
@@ -357,7 +452,12 @@ const BrazilMap = forwardRef(function BrazilMap(
                         humidityPct={g.humidityPct}
                         precipMm={g.precipMm}
                       />
-                      <span style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--ink)' }}>{path.region_key}</span>
+                      <span
+                        title={getDomainLabel(path.region_key)}
+                        style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--ink)', textAlign: 'center' }}
+                      >
+                        {getDomainShortLabel(path.region_key)}
+                      </span>
                     </div>
                   )
                 })}
@@ -396,7 +496,13 @@ const BrazilMap = forwardRef(function BrazilMap(
             pointerEvents: 'none'
           }}
         >
-          <div className="tooltip-title">{tooltip.region}</div>
+          <div className="tooltip-title">{getDomainLabel(tooltip.region)}</div>
+          {tooltip.subtipo && (
+            <div style={{ fontSize: '0.8125rem', color: 'var(--ink)', marginBottom: '4px' }}>
+              <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>Subtipo {tooltip.subtipo}</span>
+              {tooltip.descricao ? ` — ${tooltip.descricao}` : ''}
+            </div>
+          )}
           <div style={{ fontWeight: 600, marginBottom: '4px' }}>
             {tooltip.mass} ({tooltipDetails.nome})
           </div>
