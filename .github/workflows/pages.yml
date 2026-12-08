@@ -24,6 +24,15 @@ jobs:
           node-version: "20"
           cache: npm
       - run: npm ci
+      # As séries por estação (67 MB) não são versionadas no git: vêm da release "dados-inmet".
+      - name: Séries INMET por estação (release dados-inmet)
+        run: |
+          gh release download dados-inmet --pattern 'inmet-estacoes.tar.gz' --dir /tmp
+          tar -xzf /tmp/inmet-estacoes.tar.gz -C public/inmet
+          test -f public/inmet/estacoes/A001.json
+          echo "Estações: $(ls public/inmet/estacoes | wc -l)"
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Build
         run: npm run build
         env:
