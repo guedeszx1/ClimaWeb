@@ -22,3 +22,27 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Ambiente e segredos
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Dados grandes gerados localmente (servidos pela VM, fora do git)
+public/cartas_sinoticas/
+public/inmet/estacoes/
+public/inmet/v1/
+
+# Artefatos e scripts locais
+dist_slim/
+*.zip
+*.tar.gz
+create_user.mjs
+disable_anim.cjs
+replace_colors.cjs
+wipe_db*.cjs
+test_*.cjs
+.impeccable/review/
+.impeccable/questions/

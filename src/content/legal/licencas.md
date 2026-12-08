@@ -22,7 +22,7 @@ Os arquivos `public/mapa_brasil_mendonca.json` e `public/mapa_brasil_mendonca_ma
 
 ## Dependências de execução (painel)
 
-A tabela lista as dependências declaradas em `ClimaWeb_Admin/package.json` (seção `dependencies`), com a licença lida do campo `license` do pacote instalado. A verificação foi feita em 2026-11-17.
+A tabela lista as dependências declaradas em `package.json` (seção `dependencies`), com a licença lida do campo `license` do pacote instalado. A verificação foi feita em 2026-11-17.
 
 | Pacote | Versão declarada | Licença |
 | :--- | :--- | :--- |

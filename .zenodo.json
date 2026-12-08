@@ -1,0 +1,40 @@
+{
+  "title": "ClimaWeb: Catálogo Diário de Massas de Ar e Análise Rítmica no Brasil",
+  "description": "<p>Catálogo diário de massas de ar e análise rítmica do clima no Brasil, produzido pelo ClimaWeb (LCGEA/UnB). Os registros diários classificam as massas de ar que atuam sobre o território a partir de dados meteorológicos públicos do INMET e de cartas sinóticas oficiais, com o domínio climático das regiões seguindo a classificação de Mendonça e Danni-Oliveira (2007, Fig. 6.6, p. 151).</p><p>Os dados, figuras e textos produzidos pelo projeto são licenciados sob Creative Commons Atribuição 4.0 Internacional (CC BY 4.0). O código-fonte é licenciado sob MIT. Os dados meteorológicos seguem as condições de cada fonte pública. Os contornos vetoriais dos mapas derivados da Fig. 6.6 de Mendonça e Danni-Oliveira (2007) não estão cobertos pela CC BY 4.0 e são de uso acadêmico e não comercial, com citação da obra original; a permissão formal da editora está a confirmar.</p>",
+  "upload_type": "dataset",
+  "creators": [
+    {
+      "name": "Guedes, Rafael",
+      "affiliation": "Universidade de Brasília (UnB) - LCGEA",
+      "orcid": "0009-0000-8681-7131"
+    },
+    {
+      "name": "Vitor, João",
+      "affiliation": "Universidade de Brasília (UnB) - LCGEA"
+    }
+  ],
+  "keywords": [
+    "climatologia geográfica",
+    "meteorologia sinótica",
+    "massas de ar",
+    "análise rítmica",
+    "clima do Brasil",
+    "INMET",
+    "Brasil",
+    "climatology",
+    "synoptic meteorology",
+    "air masses",
+    "rhythmic analysis"
+  ],
+  "language": "por",
+  "license": "cc-by-4.0",
+  "access_right": "open",
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/guedeszx1/ClimaWeb",
+      "relation": "isSupplementTo",
+      "resource_type": "software"
+    }
+  ],
+  "notes": "Licença do registro: CC BY 4.0, aplicada aos dados, figuras, textos e identidade visual. O código-fonte é licenciado sob MIT (arquivo LICENSE do repositório). Excluídos da CC BY 4.0: os arquivos public/mapa_brasil_mendonca.json e public/mapa_brasil_mendonca_macrotipos.json (obra derivada da Fig. 6.6 de MENDONÇA, F.; DANNI-OLIVEIRA, I. M. Climatologia: noções básicas e climas do Brasil. São Paulo: Oficina de Textos, 2007), tratados como dado de terceiros. Orientação: Prof. Rafael Rodrigues da Franca, Departamento de Geografia (GEA), UnB; não é autor deste registro. DOI: a ser atribuído pela conta Zenodo do responsável."
+}

@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "Se você utilizar o ClimaWeb em pesquisas, artigos ou aulas, por favor cite este repositório."
+title: "ClimaWeb: Catálogo Diário de Massas de Ar e Análise Rítmica no Brasil"
+type: software
+authors:
+  - family-names: "Guedes"
+    given-names: "Rafael"
+    affiliation: "Universidade de Brasília (UnB) - LCGEA"
+    orcid: "https://orcid.org/0009-0000-8681-7131"
+  - family-names: "Vitor"
+    given-names: "João"
+    affiliation: "Universidade de Brasília (UnB) - LCGEA"
+repository-code: "https://github.com/guedeszx1/ClimaWeb"
+keywords:
+  - climatology
+  - synoptic-meteorology
+  - air-masses
+  - rhythmic-analysis
+  - inmet
+  - brazil
+  - unb
+doi: ""
+notes: "Orientação: Prof. Rafael Rodrigues da Franca, Departamento de Geografia (GEA), Universidade de Brasília. Currículo Lattes: http://lattes.cnpq.br/2530058025139960. Perfil no SIGAA: https://sigaa.unb.br/sigaa/public/docente/portal.jsf?siape=1762987"
+references:
+  - type: book
+    title: "Climatologia: noções básicas e climas do Brasil"
+    authors:
+      - family-names: "Mendonça"
+        given-names: "Francisco"
+      - family-names: "Danni-Oliveira"
+        given-names: "Inês Moresco"
+    year: 2007
+    publisher:
+      name: "Oficina de Textos"
+    city: "São Paulo"
+    notes: "Fig. 6.6, p. 151 — classificação climática adotada para os domínios climáticos do Brasil."
