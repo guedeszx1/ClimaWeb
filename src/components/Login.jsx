@@ -4,6 +4,7 @@ import { useAuth } from '../contexts/useAuth'
 import { Link, useNavigate } from 'react-router-dom'
 import { Hourglass, Eye, X } from 'lucide-react'
 import { getLegalDocInfo } from '../utils/legalDocs'
+import { asset } from '../utils/asset'
 
 const legalFiles = import.meta.glob('../content/legal/*.md', {
   query: '?raw',
@@ -179,8 +180,8 @@ export default function Login({ onClose }) {
           <img
             src={
               typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'dark'
-                ? '/brand/climaweb-horizontal-negativo.svg'
-                : '/brand/climaweb-horizontal.svg'
+                ? asset('brand/climaweb-horizontal-negativo.svg')
+                : asset('brand/climaweb-horizontal.svg')
             }
             alt="ClimaWeb"
             style={{ height: '32px', width: 'auto', display: 'block' }}

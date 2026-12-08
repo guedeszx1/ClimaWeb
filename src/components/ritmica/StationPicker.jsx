@@ -4,6 +4,7 @@ import StationGlyph from '../synoptic/StationGlyph'
 import GeoMap from '../map/GeoMap'
 import { findFeatureAtPoint, getDomainLabel, getDomainShortLabel, resolveRegionKeyFromProps } from '../../domain/climaticDomains'
 import { fmtInt, fmtNum } from '../../utils/format'
+import { asset } from '../../utils/asset'
 
 let cachedGeo = null
 let cachedSubtypesGeo = null
@@ -13,8 +14,8 @@ let inflightSubtypes = null
 function loadBrazilGeo() {
   if (cachedGeo) return Promise.resolve(cachedGeo)
   if (inflightGeo) return inflightGeo
-  inflightGeo = fetch('/mapa_brasil_mendonca_macrotipos.json')
-    .then((res) => (res.ok ? res : fetch('/mapa_brasil_regioes.json')))
+  inflightGeo = fetch(asset('mapa_brasil_mendonca_macrotipos.json'))
+    .then((res) => (res.ok ? res : fetch(asset('mapa_brasil_regioes.json'))))
     .then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
       return res.json()
@@ -32,7 +33,7 @@ function loadBrazilGeo() {
 function loadSubtypesGeo() {
   if (cachedSubtypesGeo) return Promise.resolve(cachedSubtypesGeo)
   if (inflightSubtypes) return inflightSubtypes
-  inflightSubtypes = fetch('/mapa_brasil_mendonca.json')
+  inflightSubtypes = fetch(asset('mapa_brasil_mendonca.json'))
     .then((res) => (res.ok ? res.json() : null))
     .then((data) => {
       cachedSubtypesGeo = data

@@ -16,6 +16,7 @@ import {
   STATUS_VALIDADO_ACERTO
 } from '../constants/climaStatus'
 import { AlertTriangle, Calendar, FileEdit, Bot, Shield, Save, Image, ScrollText, Trash2, Lock } from 'lucide-react'
+import { asset } from '../utils/asset'
 
 const IMAGE_SUFFIXES = ['0000_+0', '0000_+6', '0000_+12', '0000_+9', '1200_+0']
 
@@ -91,7 +92,7 @@ export default function AuditPanel({ allData = [], filteredData, onRefreshData, 
     if (parts.length !== 3) return ''
     const [year, month, day] = parts
     const suffix = IMAGE_SUFFIXES[activeAttempt.step] || IMAGE_SUFFIXES[0]
-    return `/cartas_sinoticas/${year}/web_AS_analise_${year}${month}${day}${suffix}.png`
+    return asset(`cartas_sinoticas/${year}/web_AS_analise_${year}${month}${day}${suffix}.png`)
   }, [effectiveDate, activeAttempt.step])
 
   const handleImageError = () => {
@@ -515,9 +516,9 @@ export default function AuditPanel({ allData = [], filteredData, onRefreshData, 
               </div>
             ) : (
               <img
-                src="/resultado_debug_inmet.jpg?v=2"
+                src={asset('resultado_debug_inmet.jpg?v=2')}
                 alt="Gabarito com caixas de detecção da IA"
-                onClick={() => setFullscreenImage("/resultado_debug_inmet.jpg?v=2")}
+                onClick={() => setFullscreenImage(asset('resultado_debug_inmet.jpg?v=2'))}
                 style={{ maxWidth: '100%', maxHeight: '420px', objectFit: 'contain', borderRadius: '6px', cursor: 'pointer' }}
                 onError={() => setGabaritoError(true)}
               />

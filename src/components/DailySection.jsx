@@ -9,6 +9,7 @@ import { getDomainLabel, getDomainShortLabel } from '../domain/climaticDomains'
 import { AUDIT_STATUS_OPTIONS, getAuditBucket } from '../constants/climaStatus'
 import { fetchInmetRegiaoDiario } from '../services/inmetService'
 import { fmtInt, fmtNum } from '../utils/format'
+import { asset } from '../utils/asset'
 
 const DAILY_PAGE_SIZE = 50
 const IMAGE_SUFFIXES = ['0000_+0', '0000_+6', '0000_+12', '0000_+9', '1200_+0']
@@ -104,7 +105,7 @@ export default function DailySection({
     if (parts.length !== 3) return ''
     const [year, month, day] = parts
     const suffix = IMAGE_SUFFIXES[activeAttempt.step] || IMAGE_SUFFIXES[0]
-    return `/cartas_sinoticas/${year}/web_AS_analise_${year}${month}${day}${suffix}.png`
+    return asset(`cartas_sinoticas/${year}/web_AS_analise_${year}${month}${day}${suffix}.png`)
   }, [effectiveDailyDate, activeAttempt.step])
 
   const handleSynopticError = () => {

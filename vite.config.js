@@ -3,6 +3,8 @@ import react from '@vitejs/plugin-react'
 
 // https://vite.dev/config/
 export default defineConfig({
+  // GitHub Pages serve em /ClimaWeb/ (VITE_BASE=/ClimaWeb/); a VM serve na raiz.
+  base: process.env.VITE_BASE || '/',
   plugins: [react()],
   server: {
     allowedHosts: true

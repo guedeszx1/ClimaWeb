@@ -5,6 +5,7 @@ import { getDomainLabel, getDomainShortLabel, resolveRegionKeyFromProps } from '
 import { useExportMetadata } from '../context/useExportMetadata'
 import { exportPublicationPng } from '../utils/exportHelpers'
 import StationGlyph from './synoptic/StationGlyph'
+import { asset } from '../utils/asset'
 
 // Collision-free offsets in 500x500 SVG space so 64px glyphs never overlap
 const GLYPH_OFFSETS = {
@@ -33,9 +34,9 @@ const BrazilMap = forwardRef(function BrazilMap(
     let cancelled = false
     const loadMain = async () => {
       try {
-        let res = await fetch('/mapa_brasil_mendonca_macrotipos.json')
+        let res = await fetch(asset('mapa_brasil_mendonca_macrotipos.json'))
         if (!res.ok) {
-          res = await fetch('/mapa_brasil_regioes.json')
+          res = await fetch(asset('mapa_brasil_regioes.json'))
         }
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = await res.json()
@@ -54,7 +55,7 @@ const BrazilMap = forwardRef(function BrazilMap(
     }
     const loadSubtypes = async () => {
       try {
-        const res = await fetch('/mapa_brasil_mendonca.json')
+        const res = await fetch(asset('mapa_brasil_mendonca.json'))
         if (!res.ok) return
         const data = await res.json()
         if (!cancelled) setSubtypesGeo(data)

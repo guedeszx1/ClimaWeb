@@ -1,5 +1,6 @@
-const ESTACOES_INDEX_URL = '/inmet/estacoes.json'
-const ESTACAO_BASE_URL = '/inmet/estacoes'
+import { asset } from '../utils/asset'
+const ESTACOES_INDEX_URL = asset('inmet/estacoes.json')
+const ESTACAO_BASE_URL = asset('inmet/estacoes')
 
 let cachedIndex = null
 let inflightIndex = null

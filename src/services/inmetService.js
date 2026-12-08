@@ -1,4 +1,5 @@
-const INMET_URL = '/inmet/regiao_diario.json'
+import { asset } from '../utils/asset'
+const INMET_URL = asset('inmet/regiao_diario.json')
 
 let cachedData = null
 let inflightPromise = null

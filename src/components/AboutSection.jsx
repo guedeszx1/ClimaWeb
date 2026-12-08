@@ -2,11 +2,12 @@ import Glossary from './Glossary'
 import FigureFrame from './FigureFrame'
 import StationGlyph from './synoptic/StationGlyph'
 import { MENDONCA_CITATION, MENDONCA_DATA_NOTE } from '../domain/climaticDomains'
+import { asset } from '../utils/asset'
 
 export default function AboutSection({ theme = 'light' }) {
   const lockupSrc = theme === 'dark'
-    ? '/brand/climaweb-horizontal-negativo.svg'
-    : '/brand/climaweb-horizontal.svg'
+    ? asset('brand/climaweb-horizontal-negativo.svg')
+    : asset('brand/climaweb-horizontal.svg')
 
   return (
     <div className="cw-stack-lg">
@@ -28,8 +29,8 @@ export default function AboutSection({ theme = 'light' }) {
 
         <div className="cw-rule-top" style={{ marginTop: '18px', display: 'flex', flexWrap: 'wrap', gap: '24px', alignItems: 'center', justifyContent: 'space-between' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
-            <img src="/unb_logo.png" alt="Logo UnB — Universidade de Brasília" style={{ height: '36px', width: 'auto' }} />
-            <img src="/lcgea_logo.png" alt="Logo LCGEA" style={{ height: '42px', width: 'auto' }} />
+            <img src={asset('unb_logo.png')} alt="Logo UnB — Universidade de Brasília" style={{ height: '36px', width: 'auto' }} />
+            <img src={asset('lcgea_logo.png')} alt="Logo LCGEA" style={{ height: '42px', width: 'auto' }} />
           </div>
           <p style={{ fontSize: '0.8125rem', color: 'var(--ink-muted)' }}>
             Próximas atualizações: ampliação contínua das séries históricas e novas validações regionais em preparação.
